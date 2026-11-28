@@ -159,6 +159,51 @@ async function run() {
     await expect('cliente no puede guardar textos', 403, 'PUT', '/api/admin/legal/vendedor_terminos', { content: 'x' }, ct);
     await expect('vendedor no puede listar textos de admin', 403, 'GET', '/api/admin/legal', null, sellerLogin.token);
 
+    console.log('\nInformación fiscal (TAX)');
+    const sT = sellerLogin.token;
+    const dT = director.token;
+    let st = await expect('estado sin texto fiscal publicado', 200, 'GET', '/api/seller/tax', null, sT);
+    check('  sin texto publicado no se exige', st.required === false && !st.profile);
+    for (const role of ['vendedor', 'director']) {
+        await expect(`publicar declaración de ${role}`, 200, 'PUT', `/api/admin/legal/${role}_fiscal`, { content: `Declaración fiscal de ${role}` }, at);
+    }
+    st = await expect('estado del vendedor', 200, 'GET', '/api/seller/tax', null, sT);
+    check('  se exige y muestra el texto de su rol', st.required === true && st.declaration.content === 'Declaración fiscal de vendedor');
+    const stD = await expect('estado del director', 200, 'GET', '/api/seller/tax', null, dT);
+    check('  el director ve el texto del director', stD.declaration?.content === 'Declaración fiscal de director');
+
+    const taxData = {
+        legalName: 'María José Núñez Prueba', citizenshipCountry: 'Perú', taxId: 'FICTICIO-000123', street: 'Calle Ficticia 1',
+        city: 'Lima', state: 'Lima', postalCode: '15001', usExclusionConfirmed: true, truthCertified: true,
+        signature: 'maría josé  núñez prueba', declarationVersion: st.declaration?.version
+    };
+    for (const k of ['legalName', 'citizenshipCountry', 'taxId', 'street', 'city', 'state', 'postalCode']) {
+        await expect(`campo obligatorio: ${k}`, 400, 'POST', '/api/seller/tax', { ...taxData, [k]: '  ' }, sT);
+    }
+    await expect('sin declaración de exclusión', 400, 'POST', '/api/seller/tax', { ...taxData, usExclusionConfirmed: false }, sT);
+    await expect('sin certificar veracidad', 400, 'POST', '/api/seller/tax', { ...taxData, truthCertified: false }, sT);
+    await expect('firma que no coincide', 400, 'POST', '/api/seller/tax', { ...taxData, signature: 'Otra Persona' }, sT);
+    await expect('texto leído desactualizado', 409, 'POST', '/api/seller/tax', { ...taxData, declarationVersion: 'antigua' }, sT);
+    await expect('constancia antes de firmar', 404, 'GET', '/api/seller/tax/constancia', null, sT);
+    const saved = await expect('vendedor firma y guarda', 201, 'POST', '/api/seller/tax', taxData, sT);
+    check('  la identificación se devuelve oculta', saved.profile?.taxIdMasked === '•••••••123' && !JSON.stringify(saved).includes('FICTICIO'));
+    check('  fecha y hora puestas por el sistema', Math.abs(Date.now() - new Date(saved.profile?.signedAt)) < 60000);
+    await expect('segundo envío rechazado', 409, 'POST', '/api/seller/tax', taxData, sT);
+    await expect('cambiar el texto después de firmar', 200, 'PUT', '/api/admin/legal/vendedor_fiscal', { content: 'Texto nuevo' }, at);
+    st = await expect('estado tras firmar', 200, 'GET', '/api/seller/tax', null, sT);
+    check('  no vuelve a exigirse', st.required === false && !!st.profile && !JSON.stringify(st).includes('FICTICIO'));
+    const again = await expect('nuevo inicio de sesión', 200, 'POST', '/api/auth/login', { email: 'vendedor@iatibet.test', password: PASS });
+    check('  tampoco en el siguiente ingreso', (await api('GET', '/api/seller/tax', null, again.token)).data.required === false);
+    check('  el director sigue pendiente', (await api('GET', '/api/seller/tax', null, dT)).data.required === true);
+    const pdf = await fetch(BASE + '/api/seller/tax/constancia', { headers: { Authorization: `Bearer ${sT}` } });
+    const bytes = Buffer.from(await pdf.arrayBuffer());
+    check('descarga de constancia PDF', pdf.status === 200 && bytes.subarray(0, 5).toString() === '%PDF-' && (pdf.headers.get('content-type') || '').includes('pdf'));
+    await expect('constancia sin sesión', 401, 'GET', '/api/seller/tax/constancia');
+    await expect('cliente sin acceso a TAX', 403, 'GET', '/api/seller/tax', null, ct);
+    await expect('administrador no llena TAX', 403, 'GET', '/api/seller/tax', null, at);
+    const adminUsers = await api('GET', '/api/admin/users', null, at);
+    check('la lista de usuarios no expone datos fiscales', !JSON.stringify(adminUsers.data).includes('FICTICIO'));
+
     console.log('\nPermisos: estas acciones deben rechazarse');
     await expect('admin sin sesión', 401, 'GET', '/api/admin/users');
     await expect('cliente en panel admin', 403, 'GET', '/api/admin/users', null, ct);

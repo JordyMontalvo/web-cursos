@@ -50,6 +50,9 @@ try {
 }
 
 const Payment = require('../models/Payment');
+const LegalDocument = require('../models/LegalDocument');
+const TaxProfile = require('../models/TaxProfile');
+const { getTaxStatus, submitTaxProfile, getTaxConstancy } = require('../lib/taxProfiles');
 
 function verifySeller(req) {
     const auth = req.headers['authorization'];
@@ -104,6 +107,22 @@ module.exports = async (req, res) => {
             }
             if (pathname.endsWith('/team')) return res.json({ success: true, sellers: await getDirectorTeam(User, Payment, Membership, seller._id) });
             if (pathname.endsWith('/directors')) return res.json({ success: true, directors: await getDirectorDirectors(User, seller._id) });
+        }
+
+        // Información fiscal (TAX): /api/seller/tax y /api/seller/tax/constancia
+        if (pathname.endsWith('/tax') || pathname.endsWith('/tax/constancia')) {
+            let result = null;
+            if (req.method === 'GET' && pathname.endsWith('/constancia')) result = await getTaxConstancy(TaxProfile, seller);
+            else if (req.method === 'GET') result = await getTaxStatus(TaxProfile, LegalDocument, seller);
+            else if (req.method === 'POST' && pathname.endsWith('/tax')) result = await submitTaxProfile(TaxProfile, LegalDocument, seller, req.body || {});
+            if (!result) return res.status(405).json({ success: false, message: 'Método no permitido' });
+            res.setHeader('Cache-Control', 'no-store');
+            if (result.pdf) {
+                res.setHeader('Content-Type', 'application/pdf');
+                res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+                return res.status(200).send(result.pdf);
+            }
+            return res.status(result.status).json(result.body);
         }
 
         // GET /api/seller/stats
