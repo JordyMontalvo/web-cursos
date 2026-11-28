@@ -1,0 +1,191 @@
+// Prueba de humo local: registro, login y paneles.
+// Uso (con Node 22+): node scripts/prueba-local.js
+//                     node scripts/prueba-local.js --mantener   (deja el servidor y los datos para probar en el navegador)
+// Usa un puerto y una base de datos temporales. No envía correos ni toca otras bases.
+const path = require('path');
+const { spawn } = require('child_process');
+const mongoose = require('mongoose');
+
+const PORT = 3100;
+const BASE = `http://127.0.0.1:${PORT}`;
+const DB_URI = `mongodb://127.0.0.1:27017/iatibet_prueba_${Date.now()}`;
+const PASS = 'Prueba-Local-123'; // valor ficticio, solo para esta base temporal
+const ADMIN = 'admin-prueba@iatibet.test';
+const KEEP = process.argv.includes('--mantener');
+
+const server = spawn(process.execPath, ['server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: {
+        ...process.env,
+        PORT: String(PORT), MONGODB_URI: DB_URI, USE_LOCAL_DB: 'true',
+        JWT_SECRET: 'secreto-solo-para-pruebas-locales',
+        ADMIN_EMAIL: ADMIN, ADMIN_INIT_PASSWORD: PASS,
+        ENABLE_EMAIL: 'false', SMTP_USER: '', SMTP_PASS: ''
+    }
+});
+let log = '';
+server.stdout.on('data', d => (log += d));
+server.stderr.on('data', d => (log += d));
+
+let ok = 0;
+const failures = [];
+function check(name, cond, detail = '') {
+    if (cond) { ok++; console.log(`  OK    ${name}`); }
+    else { failures.push(name); console.log(`  FALLA ${name} ${detail}`); }
+}
+async function api(method, url, body, token) {
+    const res = await fetch(BASE + url, {
+        method,
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: body ? JSON.stringify(body) : undefined
+    });
+    let data = null;
+    try { data = await res.json(); } catch { /* respuesta sin JSON */ }
+    return { status: res.status, data: data || {} };
+}
+async function expect(name, status, method, url, body, token) {
+    const r = await api(method, url, body, token);
+    check(name, r.status === status, `(esperado ${status}, llegó ${r.status}: ${r.data.message || ''} ${r.data.error || ''})`);
+    return r.data;
+}
+async function waitForServer() {
+    for (let i = 0; i < 60; i++) {
+        if (log.includes('LandingConfig inicial creada')) return;
+        if (server.exitCode !== null) break;
+        await new Promise(r => setTimeout(r, 500));
+    }
+    throw new Error('El servidor no arrancó:\n' + log);
+}
+
+async function run() {
+    await waitForServer();
+    const person = (email, extra = {}) => ({
+        name: 'Prueba', lastName: 'Local', email, password: PASS, country: 'Perú',
+        phone: '+51 987654321', address: 'Calle Ficticia 1', documentType: 'DNI',
+        documentNumber: '00000000', termsAccepted: true, contractAccepted: true, ...extra
+    });
+
+    console.log('\nRegistro y login');
+    await expect('registro de director', 200, 'POST', '/api/auth/register-director', person('director@iatibet.test'));
+    const director = await expect('login de director', 200, 'POST', '/api/auth/login', { email: 'director@iatibet.test', password: PASS });
+    const directorMe = await expect('perfil del director', 200, 'GET', '/api/auth/me', null, director.token);
+    const seller = await expect('registro de vendedor invitado por director', 200, 'POST', '/api/auth/register-vendedor',
+        person('vendedor@iatibet.test', { ref: directorMe.user?.sellerCode }));
+    const client = await expect('registro de cliente invitado por vendedor', 200, 'POST', '/api/auth/register',
+        person('cliente@iatibet.test', { ref: seller.sellerCode }));
+    await expect('correo repetido rechazado', 409, 'POST', '/api/auth/register', person('cliente@iatibet.test'));
+    await expect('vendedor no puede invitar vendedores', 403, 'POST', '/api/auth/register-vendedor',
+        person('otro@iatibet.test', { ref: seller.sellerCode }));
+    await expect('login con clave incorrecta rechazado', 401, 'POST', '/api/auth/login', { email: 'cliente@iatibet.test', password: 'incorrecta' });
+    const clientLogin = await expect('login de cliente', 200, 'POST', '/api/auth/login', { email: 'cliente@iatibet.test', password: PASS });
+    const ct = clientLogin.token || client.token;
+    await expect('cliente edita su perfil', 200, 'PUT', '/api/auth/me', { city: 'Lima' }, ct);
+    const admin = await expect('login de administrador', 200, 'POST', '/api/auth/login', { email: ADMIN, password: PASS });
+    const at = admin.token;
+
+    console.log('\nPanel de administración');
+    for (const p of ['settings', 'banners', 'memberships', 'coupons', 'users', 'categories', 'vendedores']) {
+        await expect(`listar ${p}`, 200, 'GET', `/api/admin/${p}`, null, at);
+    }
+    await expect('guardar configuración', 200, 'PUT', '/api/admin/settings', { companyName: 'Prueba' }, at);
+    await expect('guardar portada', 200, 'PUT', '/api/admin/landing-config', { heroTitle: 'Prueba' }, at);
+    const banner = await expect('crear banner', 200, 'POST', '/api/admin/banners', { imageUrl: '/images/default-course.jpg' }, at);
+    await expect('editar banner', 200, 'PUT', `/api/admin/banners/${banner.banner?._id}`, { title: 'Editado' }, at);
+    await expect('borrar banner', 200, 'DELETE', `/api/admin/banners/${banner.banner?._id}`, null, at);
+    const cat = await expect('crear categoría', 200, 'POST', '/api/admin/categories', { name: 'Temporal' }, at);
+    await expect('editar categoría', 200, 'PUT', `/api/admin/categories/${cat.category?._id}`, { name: 'Temporal 2' }, at);
+    await expect('borrar categoría', 200, 'DELETE', `/api/admin/categories/${cat.category?._id}`, null, at);
+    const plans = await expect('planes públicos', 200, 'GET', '/api/memberships');
+    const plan = plans.memberships?.[0];
+    await expect('editar plan', 200, 'PUT', `/api/admin/memberships/${plan?._id}`, { description: 'Editado' }, at);
+    const coupon = await expect('crear cupón', 200, 'POST', '/api/admin/coupons', { code: 'PRUEBA10', type: 'percent', value: 10 }, at);
+    await expect('cupón repetido rechazado', 409, 'POST', '/api/admin/coupons', { code: 'PRUEBA10', type: 'percent', value: 10 }, at);
+    await expect('cliente valida cupón', 200, 'POST', '/api/coupons/validate', { code: 'prueba10', membershipId: plan?._id }, ct);
+    await expect('borrar cupón', 200, 'DELETE', `/api/admin/coupons/${coupon.coupon?._id}`, null, at);
+    const created = await expect('admin crea un cliente', 200, 'POST', '/api/admin/users', person('creado@iatibet.test'), at);
+    await expect('admin asigna membresía', 200, 'PUT', `/api/admin/users/${created.userId}/membership`, { membershipId: plan?._id }, at);
+    await expect('admin quita membresía', 200, 'PUT', `/api/admin/users/${created.userId}/membership`, { action: 'revoke' }, at);
+    await expect('plan de pago no se activa sin pagar', 402, 'POST', '/api/memberships/subscribe', { membershipId: plan?._id }, ct);
+    await expect('acceso a cursos del cliente', 200, 'GET', '/api/auth/check-access', null, ct);
+
+    console.log('\nCursos (con sesión de administrador)');
+    const course = await expect('crear curso', 200, 'POST', '/api/courses', { name: 'Curso de prueba', category: 'FINANZA' }, at);
+    const cid = course.course?._id;
+    await expect('editar curso', 200, 'PUT', `/api/courses/${cid}`, { name: 'Curso editado' }, at);
+    const ch = await expect('crear capítulo', 200, 'POST', `/api/courses/${cid}/chapters`, { title: 'Capítulo' }, at);
+    const chId = ch.chapter?._id;
+    const ep = await expect('crear episodio', 200, 'POST', `/api/courses/${cid}/chapters/${chId}/episodes`, { title: 'Episodio', videoUrl: 'https://example.test/v' }, at);
+    await expect('borrar episodio', 200, 'DELETE', `/api/courses/${cid}/chapters/${chId}/episodes/${ep.episode?._id}`, null, at);
+    await expect('borrar capítulo', 200, 'DELETE', `/api/courses/${cid}/chapters/${chId}`, null, at);
+    await expect('borrar curso', 200, 'DELETE', `/api/courses/${cid}`, null, at);
+
+    console.log('\nPaneles de vendedor y director');
+    const sellerLogin = await expect('login de vendedor', 200, 'POST', '/api/auth/login', { email: 'vendedor@iatibet.test', password: PASS });
+    for (const p of ['stats', 'profile', 'referrals', 'monthly-summary', 'transactions']) {
+        await expect(`vendedor: ${p}`, 200, 'GET', `/api/seller/${p}`, null, sellerLogin.token);
+    }
+    await expect('perfil de vendedor es solo lectura', 403, 'PUT', '/api/seller/profile', {}, sellerLogin.token);
+    const team = await expect('director: equipo', 200, 'GET', '/api/director/team', null, director.token);
+    check('el vendedor aparece en el equipo', (team.sellers || []).length === 1);
+    await expect('director: ventas del equipo', 200, 'GET', '/api/director/team-summary', null, director.token);
+    await expect('director: detalle del vendedor', 200, 'GET', `/api/director/team/${sellerLogin.user?.id}`, null, director.token);
+    await expect('director: directores', 200, 'GET', '/api/director/directors', null, director.token);
+
+    console.log('\nTextos legales');
+    const keys = ['vendedor_terminos', 'director_terminos', 'cliente_terminos', 'cliente_privacidad'];
+    const readAll = async () => {
+        const all = {};
+        for (const k of keys) all[k] = (await api('GET', `/api/legal/${k}`)).data.document?.content;
+        return all;
+    };
+    let before = await readAll();
+    check('vendedor y director conservan su texto original',
+        before.vendedor_terminos?.includes('Programa') && before.director_terminos?.includes('Contrato del Director de Ventas'));
+    check('documentos del cliente empiezan sin publicar', before.cliente_terminos === '' && before.cliente_privacidad === '');
+    await expect('admin lista los textos', 200, 'GET', '/api/admin/legal', null, at);
+    for (const k of keys) {
+        await expect(`guardar ${k}`, 200, 'PUT', `/api/admin/legal/${k}`, { content: `## Nuevo ${k}\n\nTexto de prueba` }, at);
+        const after = await readAll();
+        check(`  cambia ${k} y no los demás`,
+            keys.every(o => (o === k ? after[o] === `## Nuevo ${k}\n\nTexto de prueba` : after[o] === before[o])));
+        before = after;
+    }
+    await expect('modificar un texto ya guardado', 200, 'PUT', '/api/admin/legal/vendedor_terminos', { content: 'Segunda versión' }, at);
+    check('  se ve la versión modificada', (await readAll()).vendedor_terminos === 'Segunda versión');
+    await expect('texto vacío rechazado', 400, 'PUT', '/api/admin/legal/vendedor_terminos', { content: '   ' }, at);
+    await expect('documento inexistente', 404, 'GET', '/api/legal/otro');
+    await expect('guardar documento inexistente', 404, 'PUT', '/api/admin/legal/otro', { content: 'x' }, at);
+    await expect('guardar texto sin sesión', 401, 'PUT', '/api/admin/legal/vendedor_terminos', { content: 'x' });
+    await expect('cliente no puede guardar textos', 403, 'PUT', '/api/admin/legal/vendedor_terminos', { content: 'x' }, ct);
+    await expect('vendedor no puede listar textos de admin', 403, 'GET', '/api/admin/legal', null, sellerLogin.token);
+
+    console.log('\nPermisos: estas acciones deben rechazarse');
+    await expect('admin sin sesión', 401, 'GET', '/api/admin/users');
+    await expect('cliente en panel admin', 403, 'GET', '/api/admin/users', null, ct);
+    await expect('cliente en panel vendedor', 403, 'GET', '/api/seller/stats', null, ct);
+    await expect('vendedor en panel director', 403, 'GET', '/api/director/team', null, sellerLogin.token);
+    const anon = await expect('crear curso sin sesión', 401, 'POST', '/api/courses', { name: 'Intruso', category: 'FINANZA' });
+    const target = anon.course?._id || '000000000000000000000000';
+    await expect('editar curso sin sesión', 401, 'PUT', `/api/courses/${target}`, { name: 'Intruso 2' });
+    await expect('borrar curso sin sesión', 401, 'DELETE', `/api/courses/${target}`);
+    await expect('subir imagen sin sesión', 401, 'POST', '/api/upload', {}); // sin archivo: no escribe nada
+
+    console.log(`\nResultado: ${ok} correctas, ${failures.length} con fallo`);
+}
+
+async function cleanup() {
+    server.kill();
+    await mongoose.connect(DB_URI);
+    await mongoose.connection.dropDatabase(); // solo la base temporal creada por esta ejecución
+    await mongoose.disconnect();
+}
+
+run()
+    .then(async () => {
+        if (KEEP) {
+            console.log(`\nServidor de prueba activo en ${BASE} (Ctrl+C para terminar). Base: ${DB_URI}`);
+            return;
+        }
+        await cleanup();
+    })
+    .catch(async err => { console.error(err); await cleanup(); process.exitCode = 1; });

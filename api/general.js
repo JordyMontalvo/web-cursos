@@ -92,6 +92,8 @@ const User = mongoose.models.User || mongoose.model('User', new mongoose.Schema(
 }));
 
 const Payment = require('../models/Payment');
+const LegalDocument = require('../models/LegalDocument');
+const { getLegalDocument, listLegalDocuments, saveLegalDocument } = require('../lib/legalDocs');
 const { purchaseAttribution } = require('../lib/salesAccounts');
 
 function setCORS(res, methods = 'GET, OPTIONS') {
@@ -348,6 +350,13 @@ module.exports = async (req, res) => {
         return res.json({ success: true, config });
     }
 
+    // ── PUBLIC: /api/legal/:key ────────────────────────────────────────────
+    if (route === 'public-legal' && req.method === 'GET') {
+        const { status, body } = await getLegalDocument(LegalDocument, req.query?.key);
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(status).json(body);
+    }
+
     // ── PUBLIC (AUTH USER): /api/coupons/validate ──────────────────────────
     if (route === 'coupons-validate' && req.method === 'POST') {
         const decoded = verifyToken(req);
@@ -391,6 +400,16 @@ module.exports = async (req, res) => {
     // ── ADMIN: Authentication required ──
     const admin = verifyAdmin(req);
     if (!admin) return res.status(403).json({ success: false, message: 'Acceso denegado' });
+
+    // ── ADMIN: /api/admin/legal ──
+    if (route === 'admin-legal') {
+        let result = null;
+        if (req.method === 'GET') result = await listLegalDocuments(LegalDocument);
+        if (req.method === 'PUT') result = await saveLegalDocument(LegalDocument, req.query?.key, req.body?.content);
+        if (!result) return res.status(405).json({ success: false, message: 'Método no permitido' });
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(result.status).json(result.body);
+    }
 
     // ── ADMIN: /api/admin/settings (GET) ──
     if (route === 'admin-settings' && req.method === 'GET') {

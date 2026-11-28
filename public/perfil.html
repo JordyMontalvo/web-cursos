@@ -556,7 +556,7 @@
                 if (last && last.courseId) {
                     container.innerHTML = `
                         <div class="progress-card" onclick="window.location.href='/curso/${last.courseId}'" style="cursor:pointer;">
-                            <div class="progress-thumb" style="background-image:url('${last.courseThumbnail || '/uploads/default-course.jpg'}')"></div>
+                            <div class="progress-thumb" style="background-image:url('${last.courseThumbnail || '/images/default-course.jpg'}')"></div>
                             <div class="progress-info">
                                 <h4 style="font-weight:800; margin-bottom:0.25rem;">${last.courseName}</h4>
                                 <p style="font-size:0.8rem; opacity:0.6;">Continúa donde lo dejaste: ${last.lastEpisodeName || 'Siguiente capítulo'}</p>

@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
-    "dev:local": "USE_LOCAL_DB=true nodemon server.js"
+    "dev:local": "nodemon scripts/dev-local.js"
   },
   "keywords": [
     "cursos",
@@ -25,7 +25,7 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.2.1",
     "multer": "^1.4.5-lts.1",
-    "nodemailer": "^8.0.2"
+    "nodemailer": "^10.6.1"
   },
   "devDependencies": {
     "nodemon": "^3.0.2"

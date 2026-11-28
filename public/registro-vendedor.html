@@ -461,6 +461,7 @@
             font-size: 0.85rem;
             color: rgba(255, 255, 255, 0.75);
             line-height: 1.65;
+            overflow-wrap: anywhere;
             background: rgba(0, 0, 0, 0.2);
             border-top: 1px solid rgba(255, 255, 255, 0.04);
             border-bottom: 1px solid rgba(255, 255, 255, 0.04);
@@ -746,22 +747,9 @@
             </div>
 
             <div class="modal-scroll-body" id="termsScrollBox" onscroll="handleTermsScroll()">
-                <h4>1. Objeto y Alcance del Programa</h4>
-                <p>El presente acuerdo establece las condiciones de colaboración comercial entre el solicitante ("Vendedor") y la plataforma <strong>IATIBET ZUREON</strong> ("La Empresa"). Al registrarse, el Vendedor obtiene el derecho no exclusivo de recomendar y promover membresías oficiales de la plataforma.</p>
+                <div id="termsContent"><p>Cargando documento...</p></div>
 
-                <h4>2. Generación y Uso del Código de Vendedor</h4>
-                <p>El sistema asignará de forma automática e irrevocable un código alfanumérico único para cada Vendedor (ej. TB7K92Q4). El Vendedor no podrá alterar, transferir ni sustituir dicho identificador. Cualquier intento de manipulación técnica causará la anulación de la cuenta comercial.</p>
-
-                <h4>3. Atribución de Ventas y Comisiones</h4>
-                <p>Las compras de membresías efectuadas por clientes finales a través del enlace del Vendedor quedarán vinculadas permanentemente al mismo. Las comisiones generadas se acreditarán según el porcentaje comercial fijado y serán liquidables bajo las reglas del apartado de retiros.</p>
-
-                <h4>4. Conducta Ética y Representación</h4>
-                <p>El Vendedor se compromete a promocionar la plataforma de forma veraz y transparente, sin ofrecer promesas financieras engañosas, spam ni conductas desleales. Queda prohibido publicitar enlaces haciéndose pasar por la cuenta principal de la empresa.</p>
-
-                <h4>5. Aceptación Formal y Registro</h4>
-                <p>Al pulsar "Aceptar", usted declara bajo juramento haber leído en su totalidad este documento, ser mayor de edad en su país de residencia y aceptar de manera vinculante los derechos y obligaciones estipulados. La fecha, hora y versión del presente acuerdo se registrarán en su perfil.</p>
-                
-                <div style="height: 40px; display: flex; align-items: center; justify-content: center; color: rgba(79, 255, 176, 0.8); font-size: 0.8rem; font-weight: 700;">
+                <div id="termsEnd" style="height: 40px; display: none; align-items: center; justify-content: center; color: rgba(79, 255, 176, 0.8); font-size: 0.8rem; font-weight: 700;">
                     ✓ Fin del documento
                 </div>
             </div>
@@ -778,6 +766,7 @@
     </div>
 
     <script src="/config.js?v=2.2"></script>
+    <script src="/legal-text.js?v=1"></script>
     <script>
         // Prefix map
         const countryPrefixes = {
@@ -814,10 +803,35 @@
 
         // LÓGICA DE TÉRMINOS Y CONDICIONES (SCROLL AL FINAL)
         let termsAccepted = false;
+        let termsReady = false;   // el texto vigente ya está en pantalla
+        let termsLoading = false;
+
+        // Texto que la empresa administra desde el panel (Textos legales)
+        async function loadTermsContent() {
+            if (termsReady || termsLoading) return;
+            termsLoading = true;
+            const content = document.getElementById('termsContent');
+            try {
+                const doc = await LegalText.fetchDocument('vendedor_terminos');
+                LegalText.render(content, doc.content);
+                document.getElementById('termsEnd').style.display = 'flex';
+                termsReady = true;
+                requestAnimationFrame(handleTermsScroll);
+            } catch (err) {
+                content.textContent = 'No se pudo cargar el documento. Cierra esta ventana y vuelve a abrirla para reintentar.';
+            } finally {
+                termsLoading = false;
+            }
+        }
+        window.addEventListener('DOMContentLoaded', loadTermsContent);
+        window.addEventListener('resize', () => handleTermsScroll());
 
         function openTermsModal() {
             const modal = document.getElementById('termsModal');
             modal.classList.add('active');
+            loadTermsContent();
+            // Un texto corto no genera desplazamiento: se comprueba también al abrir
+            requestAnimationFrame(handleTermsScroll);
             
             // Si ya los aceptó antes, mantener habilitado
             if (termsAccepted) {
@@ -832,8 +846,9 @@
         }
 
         function handleTermsScroll() {
-            if (termsAccepted) return;
+            if (termsAccepted || !termsReady) return;
             const box = document.getElementById('termsScrollBox');
+            if (!box.clientHeight) return; // pop-up cerrado
             const btn = document.getElementById('acceptTermsModalBtn');
             const notice = document.getElementById('scrollNotice');
 

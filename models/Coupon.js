@@ -17,7 +17,5 @@ const CouponSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now }
 });
 
-CouponSchema.index({ code: 1 }, { unique: true });
-
 module.exports = mongoose.models.Coupon || mongoose.model('Coupon', CouponSchema);
 

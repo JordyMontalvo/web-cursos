@@ -1416,6 +1416,16 @@
                 justify-content: center;
             }
         }
+
+        /* Cabecera en celular: sin cortes en la marca ni en los botones */
+        @media (max-width: 480px) {
+            .memb-header .logo-wrap { gap: .5rem; }
+            .memb-header .logo-icon-sm { width: 28px; height: 28px; flex-shrink: 0; }
+            .memb-header .logo-text-sm { font-size: .85rem; white-space: nowrap; }
+            .memb-header .header-right { gap: .5rem; }
+            .memb-header .header-right a { white-space: nowrap; font-size: .75rem !important; }
+            .memb-header #headerUserBadge > a { padding: .45rem .75rem !important; }
+        }
     </style>
 </head>
 
@@ -1817,7 +1827,7 @@
 
                     <div class="checkout-terms">
                         <input type="checkbox" id="checkoutAcceptTerms" checked>
-                        <span>Acepto los <a href="#" target="_blank">Términos de Servicio</a> y la <a href="#" target="_blank">Política de Privacidad</a></span>
+                        <span>Acepto los <a href="/legal.html?doc=cliente_terminos" target="_blank">Términos de Servicio</a> y la <a href="/legal.html?doc=cliente_privacidad" target="_blank">Política de Privacidad</a></span>
                     </div>
                     <div class="checkout-field-error" id="checkoutTermsError" style="margin-bottom: 0.4rem;">Debes aceptar los términos para continuar</div>
                 </div>

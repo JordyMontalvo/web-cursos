@@ -18,6 +18,8 @@ const Banner = require('./models/Banner');
 const Settings = require('./models/Settings');
 const Category = require('./models/Category');
 const LandingConfig = require('./models/LandingConfig');
+const LegalDocument = require('./models/LegalDocument');
+const { getLegalDocument, listLegalDocuments, saveLegalDocument } = require('./lib/legalDocs');
 const {
     resolveRelation,
     companyRelation,
@@ -339,6 +341,11 @@ mongoose.connect(MONGODB_URI)
         await seedDatabase();
     })
     .catch(err => console.error('❌ Error conectando a MongoDB:', err));
+
+// Configuración pública que pide public/config.js (en Vercel la sirve api/general.js)
+app.get('/api/config', (req, res) => {
+    res.json({ apiUrl: process.env.BACKEND_URL || '' });
+});
 
 // Servir archivos estáticos
 app.use(express.static('public'));
@@ -867,6 +874,28 @@ app.put('/api/admin/landing-config', authMiddleware, adminMiddleware, async (req
         res.status(500).json({ success: false, message: 'Error interno del servidor', error: error.message });
     }
 });
+
+// ===================================
+// DOCUMENTOS LEGALES
+// ===================================
+function sendLegal(handler) {
+    return async (req, res) => {
+        try {
+            const { status, body } = await handler(req);
+            res.setHeader('Cache-Control', 'no-store');
+            res.status(status).json(body);
+        } catch (error) {
+            console.error('[Legal] Error:', error);
+            res.status(500).json({ success: false, message: 'Error con el documento legal' });
+        }
+    };
+}
+
+app.get('/api/legal/:key', sendLegal(req => getLegalDocument(LegalDocument, req.params.key)));
+app.get('/api/admin/legal', authMiddleware, adminMiddleware,
+    sendLegal(() => listLegalDocuments(LegalDocument)));
+app.put('/api/admin/legal/:key', authMiddleware, adminMiddleware,
+    sendLegal(req => saveLegalDocument(LegalDocument, req.params.key, req.body.content)));
 
 // ===================================
 // RUTAS DE MEMBRESÍAS (PÚBLICAS)

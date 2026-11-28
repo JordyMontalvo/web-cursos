@@ -22,6 +22,9 @@
     { "source": "/api/settings",            "destination": "/api/general?route=public-settings" },
     { "source": "/api/landing-config",      "destination": "/api/general?route=public-landing-config" },
     { "source": "/api/banners",             "destination": "/api/general?route=public-banners" },
+    { "source": "/api/legal/:key",          "destination": "/api/general?route=public-legal&key=:key" },
+    { "source": "/api/admin/legal/:key",    "destination": "/api/general?route=admin-legal&key=:key" },
+    { "source": "/api/admin/legal",         "destination": "/api/general?route=admin-legal" },
     { "source": "/api/admin/landing-config","destination": "/api/general?route=admin-landing-config" },
     { "source": "/api/jobs-renew-memberships", "destination": "/api/general?route=jobs-renew-memberships" },
 

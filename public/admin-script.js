@@ -320,7 +320,7 @@ async function handleFormSubmit(e) {
         // chapters y episodes se calculan automáticamente
         description: document.getElementById('courseDescription').value,
         videoUrl: document.getElementById('courseVideoUrl').value,
-        thumbnail: document.getElementById('thumbnailUrl').value || '/uploads/default-course.jpg',
+        thumbnail: document.getElementById('thumbnailUrl').value || '/images/default-course.jpg',
         featured: document.getElementById('courseFeatured').checked,
         order: Number(document.getElementById('courseOrder').value) || 0
     };
@@ -763,7 +763,7 @@ let selectedUserIdForDetails = null;
 
 function switchTab(tab) {
     activeTab = tab;
-    ['courses', 'memberships', 'banners', 'users', 'logo', 'categories', 'commissions', 'coupons', 'landing'].forEach(t => {
+    ['courses', 'memberships', 'banners', 'users', 'logo', 'categories', 'commissions', 'coupons', 'landing', 'legal'].forEach(t => {
         const section = document.getElementById(`section-${t}`);
         if (section) section.style.display = t === tab ? '' : 'none';
 
@@ -782,6 +782,7 @@ function switchTab(tab) {
     if (tab === 'memberships') loadMemberships();
     if (tab === 'categories') loadCategories();
     if (tab === 'landing') loadLandingConfig();
+    if (tab === 'legal') loadLegalDocs();
 
     if (tab === 'banners' || tab === 'logo') {
         // Solo cargamos settings la primera vez, luego se preserva el estado local
@@ -1945,7 +1946,7 @@ function renderAdminsTable(admins) {
         tbody.innerHTML = '<tr><td colspan="6" class="loading-row"><p>No hay administradores registrados</p></td></tr>';
         return;
     }
-    const permLabels = { courses:'📚 Cursos', memberships:'💎 Members', banners:'🖼️ Banners', users:'👥 Usuarios', categories:'📋 Categ.', logo:'🎨 Logo', coupons:'🏷️ Cupones' };
+    const permLabels = { courses:'📚 Cursos', memberships:'💎 Members', banners:'🖼️ Banners', users:'👥 Usuarios', categories:'📋 Categ.', logo:'🎨 Logo', coupons:'🏷️ Cupones', legal:'📜 Legales' };
     tbody.innerHTML = admins.map(a => {
         const perms = (a.permissions || []).map(p => permLabels[p] || p).join(', ') || '<span style="color:#4FFFB0;">Acceso Total</span>';
         return `
@@ -2641,7 +2642,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 function applyViewPermissions(user) {
     if (!user.permissions || user.permissions.length === 0) return;
     if (user.permissions.includes('all')) return; // 'all' means no tabs should be hidden
-    const allTabs = ['courses', 'memberships', 'banners', 'users', 'categories', 'logo', 'commissions', 'coupons', 'landing'];
+    const allTabs = ['courses', 'memberships', 'banners', 'users', 'categories', 'logo', 'commissions', 'coupons', 'landing', 'legal'];
     allTabs.forEach(tab => {
         const menuItem = document.getElementById(`tab-${tab}`);
         if (menuItem && !user.permissions.includes(tab)) {
@@ -2653,7 +2654,7 @@ function applyViewPermissions(user) {
 function getFirstAllowedTab(user) {
     if (!user.permissions || user.permissions.length === 0) return 'courses';
     if (user.permissions.includes('all')) return 'courses';
-    const allTabs = ['courses', 'memberships', 'banners', 'users', 'categories', 'logo', 'commissions', 'coupons', 'landing'];
+    const allTabs = ['courses', 'memberships', 'banners', 'users', 'categories', 'logo', 'commissions', 'coupons', 'landing', 'legal'];
     for (const tab of allTabs) {
         if (user.permissions.includes(tab)) return tab;
     }

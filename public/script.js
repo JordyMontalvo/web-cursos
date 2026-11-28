@@ -298,7 +298,7 @@ function createCourseCard(course) {
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l8.78-8.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
         </button>
         <a href="/curso/${courseId}" style="text-decoration:none; color:inherit; display:contents;">
-            <div class="course-card-bg" style="background-image: url('${course.thumbnail || '/uploads/default-course.jpg'}')"></div>
+            <div class="course-card-bg" style="background-image: url('${course.thumbnail || '/images/default-course.jpg'}')"></div>
             <div class="course-card-overlay"></div>
             <div class="course-card-content">
                 <span class="course-badge">${course.category || 'CURSO'}</span>
@@ -469,7 +469,7 @@ function setupSearch() {
         if (filtered.length > 0) {
             dropdown.innerHTML = filtered.map(c => `
                 <a href="/curso/${c._id || c.id}" class="search-result-item">
-                    <div class="search-result-thumb" style="background-image:url('${c.thumbnail || '/uploads/default-course.jpg'}')"></div>
+                    <div class="search-result-thumb" style="background-image:url('${c.thumbnail || '/images/default-course.jpg'}')"></div>
                     <div class="search-result-info">
                         <span class="search-result-name">${c.name}</span>
                         <span class="search-result-category">${c.category || 'Serie'}</span>
