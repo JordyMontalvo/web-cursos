@@ -5,8 +5,8 @@
 const LEGAL_ADMIN_DOCS = [
     { key: 'vendedor_terminos', title: 'Términos y condiciones del vendedor', where: 'Pop-up del registro de vendedor' },
     { key: 'director_terminos', title: 'Términos y condiciones del director de ventas', where: 'Pop-up del registro de director (incluye el contrato)' },
-    { key: 'cliente_terminos', title: 'Términos y condiciones del cliente final', where: 'Enlace "Términos de Servicio" al comprar una membresía' },
-    { key: 'cliente_privacidad', title: 'Política de privacidad del cliente final', where: 'Enlace "Política de Privacidad" al comprar una membresía' }
+    { key: 'cliente_terminos', title: 'Términos y condiciones del cliente final', where: 'Pop-up de aceptación obligatoria al comprar una membresía' },
+    { key: 'cliente_privacidad', title: 'Política de privacidad del cliente final', where: 'Pop-up de aceptación obligatoria al comprar una membresía' }
 ];
 
 const legalSaved = {}; // último texto guardado de cada documento
@@ -22,7 +22,7 @@ function legalStatusText(doc) {
     if (doc.updatedAt) return `Último guardado: ${new Date(doc.updatedAt).toLocaleString()}`;
     return doc.content
         ? 'Texto original de la plataforma (todavía no lo has modificado).'
-        : 'Sin publicar: el cliente verá un aviso hasta que guardes un texto.';
+        : 'Sin publicar: las compras quedan bloqueadas hasta que guardes un texto.';
 }
 
 function buildLegalCard(info, doc, container) {
