@@ -6,11 +6,7 @@ const LEGAL_ADMIN_DOCS = [
     { key: 'vendedor_terminos', title: 'Términos y condiciones del vendedor', where: 'Pop-up del registro de vendedor' },
     { key: 'director_terminos', title: 'Términos y condiciones del director de ventas', where: 'Pop-up del registro de director (incluye el contrato)' },
     { key: 'cliente_terminos', title: 'Términos y condiciones del cliente final', where: 'Pop-up de aceptación obligatoria al comprar una membresía' },
-    { key: 'cliente_privacidad', title: 'Política de privacidad del cliente final', where: 'Pop-up de aceptación obligatoria al comprar una membresía' },
-    { key: 'vendedor_fiscal', title: 'Declaraciones fiscales (TAX) del vendedor', where: 'Formulario fiscal del primer ingreso del vendedor',
-        empty: 'Sin publicar: el formulario fiscal no se pedirá a los vendedores hasta que guardes un texto.' },
-    { key: 'director_fiscal', title: 'Declaraciones fiscales (TAX) del director de ventas', where: 'Formulario fiscal del primer ingreso del director',
-        empty: 'Sin publicar: el formulario fiscal no se pedirá a los directores hasta que guardes un texto.' }
+    { key: 'cliente_privacidad', title: 'Política de privacidad del cliente final', where: 'Pop-up de aceptación obligatoria al comprar una membresía' }
 ];
 
 const legalSaved = {}; // último texto guardado de cada documento
@@ -22,11 +18,11 @@ function legalEl(tag, props = {}, parent) {
     return el;
 }
 
-function legalStatusText(doc, info) {
+function legalStatusText(doc) {
     if (doc.updatedAt) return `Último guardado: ${new Date(doc.updatedAt).toLocaleString()}`;
     return doc.content
         ? 'Texto original de la plataforma (todavía no lo has modificado).'
-        : (info.empty || 'Sin publicar: las compras quedan bloqueadas hasta que guardes un texto.');
+        : 'Sin publicar: las compras quedan bloqueadas hasta que guardes un texto.';
 }
 
 function buildLegalCard(info, doc, container) {
@@ -37,7 +33,7 @@ function buildLegalCard(info, doc, container) {
     legalEl('strong', { textContent: info.title }, summary);
     legalEl('span', { textContent: `Se muestra en: ${info.where}` }, summary);
 
-    const status = legalEl('p', { className: 'legal-status', textContent: legalStatusText(doc, info) }, card);
+    const status = legalEl('p', { className: 'legal-status', textContent: legalStatusText(doc) }, card);
     const textarea = legalEl('textarea', {
         id: `legal-text-${info.key}`, value: doc.content, rows: 16, maxLength: 100000,
         placeholder: 'Escribe o pega aquí el texto...'
@@ -52,7 +48,7 @@ function buildLegalCard(info, doc, container) {
     textarea.addEventListener('input', () => {
         const changed = textarea.value !== legalSaved[info.key];
         saveBtn.disabled = !changed || !textarea.value.trim();
-        status.textContent = changed ? '● Cambios sin guardar' : legalStatusText(doc, info);
+        status.textContent = changed ? '● Cambios sin guardar' : legalStatusText(doc);
         if (!preview.hidden) LegalText.render(preview, textarea.value);
     });
 

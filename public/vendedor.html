@@ -628,21 +628,6 @@
                 transform: scale(1);
             }
         }
-        /* Celular: nada debe ensanchar la página */
-        @media (max-width: 560px) {
-            #sellerHeaderName { display: none; }
-            .seller-header-inner { gap: .5rem; }
-            .seller-header-inner > div { gap: .5rem !important; }
-            .seller-brand { gap: .45rem; }
-            .seller-brand-icon { width: 28px; height: 28px; flex-shrink: 0; }
-            .seller-brand-title { font-size: .8rem; }
-            .seller-role-badge { font-size: .6rem !important; text-align: center; }
-            .seller-logout-btn { padding: .4rem .6rem; font-size: .75rem; }
-            .banner-input-row { flex-wrap: wrap; }
-            .banner-input-row input { min-width: 0; flex: 1 1 100%; }
-            .banner-input-row button { flex: 1 1 100%; }
-            .seller-nav-tabs { max-width: 100%; min-width: 0; overflow-x: auto; }
-        }
     </style>
 </head>
 
@@ -1038,9 +1023,6 @@
         <!-- VIEW: MI PERFIL                                -->
         <!-- ============================================== -->
         <section id="viewPerfil" class="seller-view">
-            <!-- Información fiscal (TAX): la completa tax.js -->
-            <div id="taxProfileCard"></div>
-
             <!-- Seller Code Card -->
             <div class="seller-link-banner" style="margin-bottom:2rem;">
                 <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.5rem;">
@@ -1189,8 +1171,6 @@
 
     <!-- Scripts -->
     <script src="/config.js?v=2.4"></script>
-    <script src="/legal-text.js?v=1"></script>
-    <script src="/tax.js?v=1"></script>
     <script>
         let currentSeller = null;
         let isDirector = false;
@@ -1236,9 +1216,6 @@
                 loadDirectorTeam();
                 loadDirectorDirectors();
             }
-
-            // Información fiscal: pop-up obligatorio hasta enviarlo una vez
-            TaxInfo.init(user.role);
 
             initMonthSelector();
             await loadSellerData();

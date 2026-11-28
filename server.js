@@ -19,8 +19,6 @@ const Settings = require('./models/Settings');
 const Category = require('./models/Category');
 const LandingConfig = require('./models/LandingConfig');
 const LegalDocument = require('./models/LegalDocument');
-const TaxProfile = require('./models/TaxProfile');
-const { getTaxStatus, submitTaxProfile, getTaxConstancy } = require('./lib/taxProfiles');
 const { getLegalDocument, listLegalDocuments, saveLegalDocument } = require('./lib/legalDocs');
 const {
     resolveRelation,
@@ -1683,33 +1681,6 @@ app.get('/api/seller/stats', authMiddleware, sellerMiddleware, async (req, res) 
         res.status(500).json({ success: false, message: 'Error', error: error.message });
     }
 });
-
-// Información fiscal (TAX) de vendedor y director
-function sendTax(handler) {
-    return async (req, res) => {
-        try {
-            const user = await User.findById(req.user.id);
-            const result = await handler(user, req);
-            res.setHeader('Cache-Control', 'no-store');
-            if (result.pdf) {
-                res.setHeader('Content-Type', 'application/pdf');
-                res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
-                return res.send(result.pdf);
-            }
-            res.status(result.status).json(result.body);
-        } catch (error) {
-            // No se registra el cuerpo de la petición: contiene datos fiscales
-            console.error('[TAX] Error:', error.message);
-            res.status(500).json({ success: false, message: 'Error con la información fiscal' });
-        }
-    };
-}
-app.get('/api/seller/tax', authMiddleware, sellerMiddleware,
-    sendTax(user => getTaxStatus(TaxProfile, LegalDocument, user)));
-app.post('/api/seller/tax', authMiddleware, sellerMiddleware,
-    sendTax((user, req) => submitTaxProfile(TaxProfile, LegalDocument, user, req.body)));
-app.get('/api/seller/tax/constancia', authMiddleware, sellerMiddleware,
-    sendTax(user => getTaxConstancy(TaxProfile, user)));
 
 // Perfil del vendedor
 app.get('/api/seller/profile', authMiddleware, sellerMiddleware, async (req, res) => {

@@ -29,8 +29,6 @@
     { "source": "/api/jobs-renew-memberships", "destination": "/api/general?route=jobs-renew-memberships" },
 
     { "source": "/api/seller/stats",        "destination": "/api/seller" },
-    { "source": "/api/seller/tax",          "destination": "/api/seller" },
-    { "source": "/api/seller/tax/constancia", "destination": "/api/seller" },
     { "source": "/api/seller/referrals",    "destination": "/api/seller" },
     { "source": "/api/seller/monthly-summary", "destination": "/api/seller" },
     { "source": "/api/seller/profile",      "destination": "/api/seller" },
