@@ -525,40 +525,6 @@
             cursor: not-allowed;
         }
 
-        /* Success screen */
-        .success-box {
-            display: none;
-            text-align: center;
-            padding: 2rem 1rem;
-        }
-
-        .success-icon {
-            font-size: 3.5rem;
-            margin-bottom: 1rem;
-            animation: bounce 1s infinite alternate;
-        }
-
-        @keyframes bounce {
-            from { transform: translateY(0); }
-            to { transform: translateY(-8px); }
-        }
-
-        .code-display-box {
-            background: rgba(124, 58, 237, 0.15);
-            border: 2px dashed #7C3AED;
-            border-radius: 16px;
-            padding: 1.25rem;
-            margin: 1.5rem 0;
-        }
-
-        .code-display-box code {
-            font-size: 1.8rem;
-            font-weight: 900;
-            color: #4FFFB0;
-            letter-spacing: 0.1em;
-            font-family: monospace;
-        }
-
         /* Alert error */
         .alert-error {
             display: none;
@@ -709,30 +675,6 @@
             </div>
         </div>
 
-        <!-- Success Screen -->
-        <div id="registrationSuccessContainer" class="success-box">
-            <div class="success-icon">🎉</div>
-            <h2 style="font-size:1.75rem;font-weight:800;color:#fff;margin-bottom:0.5rem;">¡Bienvenido, Director!</h2>
-            <p style="color:rgba(255,255,255,0.7);font-size:0.95rem;max-width:480px;margin:0 auto 1.5rem;">
-                Tu cuenta de director de ventas fue creada. Registramos la versión del contrato aceptado con su fecha y hora.
-            </p>
-
-            <div class="code-display-box">
-                <div style="font-size:0.85rem;color:rgba(255,255,255,0.6);margin-bottom:0.5rem;text-transform:uppercase;letter-spacing:0.05em;font-weight:700;">
-                    Tu Código de Director Oficial:
-                </div>
-                <code id="displayAssignedCode">TD000000</code>
-            </div>
-
-            <p style="font-size:0.85rem;color:rgba(255,255,255,0.5);margin-bottom:2rem;">
-                Con este código compartirás tus enlaces para vender membresías, invitar vendedores y recomendar directores.
-            </p>
-
-            <a href="/director" class="btn-submit" style="text-decoration:none;display:inline-flex;">
-                <span>Ingresar a mi Panel de Director</span>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="M12 5l7 7-7 7"></path></svg>
-            </a>
-        </div>
     </div>
 
     <!-- MODAL DE TÉRMINOS Y CONDICIONES (CON VALIDACIÓN DE SCROLL HASTA EL FINAL) -->
@@ -767,6 +709,7 @@
 
     <script src="/config.js?v=2.2"></script>
     <script src="/legal-text.js?v=1"></script>
+    <script src="/registro-exito.js?v=1"></script>
     <script>
         const DIRECTOR_CONTRACT_VERSION = '1.0';
 
@@ -931,13 +874,8 @@
                 const data = await res.json();
 
                 if (data.success) {
-                    // Mismas claves que usan los logins y el panel
-                    if (data.token) localStorage.setItem('authToken', data.token);
-                    if (data.user) localStorage.setItem('authUser', JSON.stringify(data.user));
-
-                    document.getElementById('displayAssignedCode').textContent = data.sellerCode || 'GENERADO';
-                    document.getElementById('registrationFormContainer').style.display = 'none';
-                    document.getElementById('registrationSuccessContainer').style.display = 'block';
+                    // No se inicia sesión: la persona entra desde la pantalla de acceso
+                    RegistroExito.show('director de ventas');
                 } else {
                     alertBox.style.display = 'flex';
                     alertMsg.textContent = data.message || 'Error al procesar el registro.';
