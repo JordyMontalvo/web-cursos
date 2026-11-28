@@ -13,6 +13,10 @@ const taxProfileSchema = new mongoose.Schema({
     postalCode: { type: String, required: true },
     // Copia exacta del texto firmado: no cambia aunque la empresa edite el texto después
     declarationText: { type: String, required: true },
+    declarationVersion: { type: String, required: true }, // fecha de publicación de ese texto
+    // Constancia del envío
+    accountEmail: { type: String, required: true },       // cuenta que lo envió (además de userId)
+    ipAddress: { type: String, required: true },
     usExclusionConfirmed: { type: Boolean, required: true },
     truthCertified: { type: Boolean, required: true },
     signature: { type: String, required: true },

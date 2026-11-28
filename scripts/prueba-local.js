@@ -185,11 +185,27 @@ async function run() {
     await expect('firma que no coincide', 400, 'POST', '/api/seller/tax', { ...taxData, signature: 'Otra Persona' }, sT);
     await expect('texto leído desactualizado', 409, 'POST', '/api/seller/tax', { ...taxData, declarationVersion: 'antigua' }, sT);
     await expect('constancia antes de firmar', 404, 'GET', '/api/seller/tax/constancia', null, sT);
-    const saved = await expect('vendedor firma y guarda', 201, 'POST', '/api/seller/tax', taxData, sT);
+    // La IP, la fecha y la versión enviadas por el navegador no deben aceptarse como dato del servidor
+    const saved = await expect('vendedor firma y guarda', 201, 'POST', '/api/seller/tax',
+        { ...taxData, ipAddress: '203.0.113.99', signedAt: '2000-01-01', accountEmail: 'otro@iatibet.test', userId: '000000000000000000000000' }, sT);
+    await mongoose.connect(DB_URI);
+    const readRecord = () => mongoose.connection.db.collection('taxprofiles').findOne({ legalName: taxData.legalName });
+    const record = await readRecord();
+    const sellerUser = await mongoose.connection.db.collection('users').findOne({ email: 'vendedor@iatibet.test' });
+    check('  guarda todos los datos declarados', ['legalName', 'citizenshipCountry', 'taxId', 'street', 'city', 'state', 'postalCode'].every(k => record?.[k] === taxData[k]));
+    check('  guarda casillas y firma', record?.usExclusionConfirmed === true && record?.truthCertified === true && record?.signature?.length > 0);
+    check('  guarda la versión y el texto de las condiciones', record?.declarationVersion === taxData.declarationVersion && record?.declarationText === 'Declaración fiscal de vendedor');
+    check('  guarda la cuenta que envió', String(record?.userId) === String(sellerUser?._id) && record?.accountEmail === 'vendedor@iatibet.test');
+    check('  guarda la IP de la conexión, no la del formulario', ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(record?.ipAddress), record?.ipAddress);
+    check('  guarda fecha y hora del servidor', Math.abs(Date.now() - record?.signedAt) < 60000);
+    check('  el perfil no devuelve la IP', !JSON.stringify(saved).includes('ipAddress'));
     check('  la identificación se devuelve oculta', saved.profile?.taxIdMasked === '•••••••123' && !JSON.stringify(saved).includes('FICTICIO'));
     check('  fecha y hora puestas por el sistema', Math.abs(Date.now() - new Date(saved.profile?.signedAt)) < 60000);
     await expect('segundo envío rechazado', 409, 'POST', '/api/seller/tax', taxData, sT);
     await expect('cambiar el texto después de firmar', 200, 'PUT', '/api/admin/legal/vendedor_fiscal', { content: 'Texto nuevo' }, at);
+    const unchanged = await readRecord();
+    check('  la declaración firmada no cambia', JSON.stringify(unchanged) === JSON.stringify(record));
+    await mongoose.disconnect();
     st = await expect('estado tras firmar', 200, 'GET', '/api/seller/tax', null, sT);
     check('  no vuelve a exigirse', st.required === false && !!st.profile && !JSON.stringify(st).includes('FICTICIO'));
     const again = await expect('nuevo inicio de sesión', 200, 'POST', '/api/auth/login', { email: 'vendedor@iatibet.test', password: PASS });

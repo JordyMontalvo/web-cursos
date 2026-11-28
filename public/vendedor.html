@@ -628,6 +628,10 @@
                 transform: scale(1);
             }
         }
+        /* Pestañas de Mi perfil */
+        .profile-tabs { display: flex; flex-wrap: wrap; gap: .4rem; border-bottom: 2px solid #a855f7; margin-bottom: 1.5rem; }
+        .profile-tab { background: rgba(10, 8, 20, .35); border: 0; border-radius: 10px 10px 0 0; padding: .7rem 1.2rem; color: rgba(255,255,255,.75); font: inherit; font-weight: 700; font-size: .92rem; cursor: pointer; }
+        .profile-tab.active { background: #6d1fd6; color: #fff; }
         /* Celular: nada debe ensanchar la página */
         @media (max-width: 560px) {
             #sellerHeaderName { display: none; }
@@ -1038,9 +1042,17 @@
         <!-- VIEW: MI PERFIL                                -->
         <!-- ============================================== -->
         <section id="viewPerfil" class="seller-view">
-            <!-- Información fiscal (TAX): la completa tax.js -->
-            <div id="taxProfileCard"></div>
+            <div class="profile-tabs" role="tablist" aria-label="Secciones de Mi perfil">
+                <button type="button" class="profile-tab active" role="tab" aria-selected="true" aria-controls="profilePanelDatos" data-profile-tab="datos" onclick="switchProfileTab('datos')">Datos personales</button>
+                <button type="button" class="profile-tab" role="tab" aria-selected="false" aria-controls="profilePanelTax" data-profile-tab="tax" onclick="switchProfileTab('tax')">Información fiscal (TAX)</button>
+            </div>
 
+            <!-- Información fiscal (TAX): la completa tax.js -->
+            <div id="profilePanelTax" role="tabpanel" hidden>
+                <div id="taxProfileCard"></div>
+            </div>
+
+            <div id="profilePanelDatos" role="tabpanel">
             <!-- Seller Code Card -->
             <div class="seller-link-banner" style="margin-bottom:2rem;">
                 <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.5rem;">
@@ -1126,6 +1138,7 @@
                     </div>
                 </form>
             </div>
+            </div>
         </section>
     </main>
 
@@ -1190,7 +1203,7 @@
     <!-- Scripts -->
     <script src="/config.js?v=2.4"></script>
     <script src="/legal-text.js?v=1"></script>
-    <script src="/tax.js?v=1"></script>
+    <script src="/tax.js?v=2"></script>
     <script>
         let currentSeller = null;
         let isDirector = false;
@@ -1246,6 +1259,17 @@
             loadTransactions();
             loadProfile();
         });
+
+        // Pestañas dentro de "Mi perfil"
+        function switchProfileTab(key) {
+            document.querySelectorAll('.profile-tab').forEach(t => {
+                const active = t.dataset.profileTab === key;
+                t.classList.toggle('active', active);
+                t.setAttribute('aria-selected', active);
+            });
+            document.getElementById('profilePanelDatos').hidden = key !== 'datos';
+            document.getElementById('profilePanelTax').hidden = key !== 'tax';
+        }
 
         // Tab Navigation
         function switchSellerTab(tabKey) {

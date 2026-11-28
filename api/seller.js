@@ -52,7 +52,7 @@ try {
 const Payment = require('../models/Payment');
 const LegalDocument = require('../models/LegalDocument');
 const TaxProfile = require('../models/TaxProfile');
-const { getTaxStatus, submitTaxProfile, getTaxConstancy } = require('../lib/taxProfiles');
+const { getTaxStatus, submitTaxProfile, getTaxConstancy, clientIp } = require('../lib/taxProfiles');
 
 function verifySeller(req) {
     const auth = req.headers['authorization'];
@@ -114,7 +114,7 @@ module.exports = async (req, res) => {
             let result = null;
             if (req.method === 'GET' && pathname.endsWith('/constancia')) result = await getTaxConstancy(TaxProfile, seller);
             else if (req.method === 'GET') result = await getTaxStatus(TaxProfile, LegalDocument, seller);
-            else if (req.method === 'POST' && pathname.endsWith('/tax')) result = await submitTaxProfile(TaxProfile, LegalDocument, seller, req.body || {});
+            else if (req.method === 'POST' && pathname.endsWith('/tax')) result = await submitTaxProfile(TaxProfile, LegalDocument, seller, req.body || {}, { ip: clientIp(req, { vercel: true }) });
             if (!result) return res.status(405).json({ success: false, message: 'Método no permitido' });
             res.setHeader('Cache-Control', 'no-store');
             if (result.pdf) {

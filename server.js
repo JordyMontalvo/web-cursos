@@ -20,7 +20,7 @@ const Category = require('./models/Category');
 const LandingConfig = require('./models/LandingConfig');
 const LegalDocument = require('./models/LegalDocument');
 const TaxProfile = require('./models/TaxProfile');
-const { getTaxStatus, submitTaxProfile, getTaxConstancy } = require('./lib/taxProfiles');
+const { getTaxStatus, submitTaxProfile, getTaxConstancy, clientIp } = require('./lib/taxProfiles');
 const { getLegalDocument, listLegalDocuments, saveLegalDocument } = require('./lib/legalDocs');
 const {
     resolveRelation,
@@ -1707,7 +1707,7 @@ function sendTax(handler) {
 app.get('/api/seller/tax', authMiddleware, sellerMiddleware,
     sendTax(user => getTaxStatus(TaxProfile, LegalDocument, user)));
 app.post('/api/seller/tax', authMiddleware, sellerMiddleware,
-    sendTax((user, req) => submitTaxProfile(TaxProfile, LegalDocument, user, req.body)));
+    sendTax((user, req) => submitTaxProfile(TaxProfile, LegalDocument, user, req.body, { ip: clientIp(req) })));
 app.get('/api/seller/tax/constancia', authMiddleware, sellerMiddleware,
     sendTax(user => getTaxConstancy(TaxProfile, user)));
 

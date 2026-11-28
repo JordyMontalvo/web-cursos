@@ -48,8 +48,6 @@
         @media (max-width: 640px) { .tax-field.half, .tax-field.third { grid-column: span 6; } .tax-brand { font-size: .95rem; } }
 
         .tax-profile { margin-bottom: 2rem; padding: 1.5rem; border-radius: 16px; border: 1px solid rgba(168,85,247,.45); background: #1b1436; color: #fff; }
-        .tax-tab { display: inline-block; background: #6d1fd6; border-radius: 10px 10px 0 0; padding: .65rem 1.2rem; font-weight: 700; font-size: .95rem; }
-        .tax-tabline { border-top: 2px solid #a855f7; margin-bottom: 1.25rem; }
         .tax-ok { display: flex; align-items: center; justify-content: center; gap: .6rem; padding: .85rem; border-radius: 10px; background: #a7f3d0; color: #06281c; font-weight: 800; margin-bottom: 1.1rem; }
         .tax-data { margin: 0 0 1.1rem; padding: .25rem 1rem; border: 1px solid rgba(196,181,253,.25); border-radius: 12px; }
         .tax-data div { display: flex; flex-wrap: wrap; gap: .35rem 1rem; justify-content: space-between; padding: .85rem 0; border-bottom: 1px solid rgba(255,255,255,.1); }
@@ -86,9 +84,7 @@
     function renderProfile(profile) {
         const box = byId('taxProfileCard');
         if (!box) return;
-        box.innerHTML = `<div class="tax-profile">
-            <div class="tax-tab">Información fiscal (TAX)</div><div class="tax-tabline"></div>
-            <div class="tax-body"></div></div>`;
+        box.innerHTML = '<div class="tax-profile"><div class="tax-body"></div></div>';
         const body = box.querySelector('.tax-body');
         if (!profile) {
             body.innerHTML = '<p class="tax-sub">Todavía no hay información fiscal registrada.</p>';
@@ -101,7 +97,7 @@
                 <div><dt>País:</dt><dd data-v="citizenshipCountry"></dd></div>
                 <div><dt>Identificación fiscal:</dt><dd data-v="taxIdMasked"></dd></div>
                 <div><dt>Declaración firmada:</dt><dd aria-label="Sí">✅</dd></div>
-                <div><dt>Fecha y hora:</dt><dd data-v="signedAt"></dd></div>
+                <div><dt>Fecha y hora del envío:</dt><dd data-v="signedAt"></dd></div>
             </dl>
             <button type="button" class="tax-download">⬇ Descargar constancia PDF</button>
             <p class="tax-readonly">Consulta de solo lectura.</p>
