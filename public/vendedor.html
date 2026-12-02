@@ -1137,6 +1137,38 @@
                         </div>
                     </div>
                 </form>
+
+                <hr style="border:none; border-top:1px solid rgba(255,255,255,0.08); margin:2rem 0;">
+
+                <h3 style="margin:0 0 0.5rem 0; font-size:1.15rem; font-weight:700;">Cambiar contraseña</h3>
+                <p style="font-size:0.875rem; color:rgba(255,255,255,0.5); margin:0 0 1.25rem 0;">
+                    Actualiza tu contraseña de acceso. Debe tener al menos 6 caracteres.
+                </p>
+
+                <form id="changePasswordForm" onsubmit="changeSellerPassword(event)">
+                    <div class="profile-form-grid">
+                        <div class="form-group">
+                            <label for="currentPassword">Contraseña actual</label>
+                            <input type="password" id="currentPassword" placeholder="Ingresa tu contraseña actual" required autocomplete="current-password">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="newPassword">Nueva contraseña</label>
+                            <input type="password" id="newPassword" placeholder="Mínimo 6 caracteres" minlength="6" required autocomplete="new-password">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="confirmNewPassword">Confirmar nueva contraseña</label>
+                            <input type="password" id="confirmNewPassword" placeholder="Repite la nueva contraseña" minlength="6" required autocomplete="new-password">
+                        </div>
+                    </div>
+
+                    <div id="passwordChangeMsg" style="display:none; margin-top:1rem; padding:0.75rem 1rem; border-radius:8px; font-size:0.875rem;"></div>
+
+                    <div style="margin-top:1.25rem;">
+                        <button type="submit" id="btnChangePassword" class="btn-purple-copy">Actualizar contraseña</button>
+                    </div>
+                </form>
             </div>
             </div>
         </section>
@@ -1674,6 +1706,59 @@
                 document.execCommand('copy');
                 alert('¡Código copiado!');
             });
+        }
+
+        // Change Seller Password
+        async function changeSellerPassword(e) {
+            e.preventDefault();
+            const currentPassword = document.getElementById('currentPassword').value;
+            const newPassword = document.getElementById('newPassword').value;
+            const confirmNewPassword = document.getElementById('confirmNewPassword').value;
+            const msgEl = document.getElementById('passwordChangeMsg');
+            const btn = document.getElementById('btnChangePassword');
+
+            const showMsg = (text, isError) => {
+                msgEl.textContent = text;
+                msgEl.style.display = 'block';
+                msgEl.style.background = isError ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)';
+                msgEl.style.border = isError ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid rgba(16, 185, 129, 0.4)';
+                msgEl.style.color = isError ? '#FCA5A5' : '#6EE7B7';
+            };
+
+            if (newPassword.length < 6) {
+                showMsg('La nueva contraseña debe tener al menos 6 caracteres.', true);
+                return;
+            }
+
+            if (newPassword !== confirmNewPassword) {
+                showMsg('La nueva contraseña y su confirmación no coinciden.', true);
+                return;
+            }
+
+            btn.disabled = true;
+            btn.textContent = 'Actualizando...';
+            msgEl.style.display = 'none';
+
+            try {
+                const res = await fetch(apiUrl('/api/seller/password'), {
+                    method: 'PUT',
+                    headers: authHeaders({ 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({ currentPassword, newPassword })
+                });
+                const data = await res.json();
+
+                if (!res.ok || !data.success) {
+                    showMsg(data.message || 'No se pudo actualizar la contraseña.', true);
+                } else {
+                    showMsg(data.message || 'Contraseña actualizada exitosamente.', false);
+                    document.getElementById('changePasswordForm').reset();
+                }
+            } catch (err) {
+                showMsg('Error de conexión al actualizar la contraseña.', true);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Actualizar contraseña';
+            }
         }
 
         // ── Director de ventas (Punto 7) ─────────────────────────────

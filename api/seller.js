@@ -183,6 +183,24 @@ module.exports = async (req, res) => {
             return res.status(403).json({ success: false, message: 'Tus datos personales son de solo consulta. Para modificarlos, contacta con la empresa.' });
         }
 
+        // PUT /api/seller/password
+        if (req.method === 'PUT' && pathname.endsWith('/password')) {
+            const { currentPassword, newPassword } = req.body || {};
+            if (!currentPassword || !newPassword) {
+                return res.status(400).json({ success: false, message: 'Debes ingresar tu contraseña actual y la nueva contraseña.' });
+            }
+            if (typeof newPassword !== 'string' || newPassword.length < 6) {
+                return res.status(400).json({ success: false, message: 'La nueva contraseña debe tener al menos 6 caracteres.' });
+            }
+            const ok = await seller.comparePassword(currentPassword);
+            if (!ok) {
+                return res.status(400).json({ success: false, message: 'La contraseña actual es incorrecta.' });
+            }
+            seller.password = newPassword;
+            await seller.save();
+            return res.json({ success: true, message: 'Contraseña actualizada exitosamente.' });
+        }
+
         // GET /api/seller/referrals
         if (req.method === 'GET' && pathname.endsWith('/referrals')) {
             const referrals = await getOwnClients(User, Payment, Membership, seller._id);
