@@ -2180,7 +2180,12 @@
                 const params = new URLSearchParams(window.location.search);
                 const planId = params.get('plan');
                 if (planId) {
-                    const selected = plans.find(p => p._id === planId);
+                    // Acepta el ID o un alias: ?plan=mensual | anual | trianual
+                    const key = planId.trim().toLowerCase();
+                    const days = { mensual: 30, anual: 365, trianual: 1095 }[key];
+                    const selected = plans.find(p => p._id === planId)
+                        || plans.find(p => p.planType === key)
+                        || plans.find(p => days && p.durationDays === days);
                     if (selected) {
                         selectPlan(selected._id, selected.name, selected.price, selected.durationDays);
                     }
