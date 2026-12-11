@@ -5,8 +5,10 @@
 const LEGAL_ADMIN_DOCS = [
     { key: 'vendedor_terminos', title: 'Términos y condiciones del vendedor', where: 'Pop-up del registro de vendedor' },
     { key: 'director_terminos', title: 'Términos y condiciones del director de ventas', where: 'Pop-up del registro de director (incluye el contrato)' },
-    { key: 'cliente_terminos', title: 'Términos y condiciones del cliente final', where: 'Pop-up de aceptación obligatoria al comprar una membresía' },
-    { key: 'cliente_privacidad', title: 'Política de privacidad del cliente final', where: 'Pop-up de aceptación obligatoria al comprar una membresía' },
+    { key: 'cliente_terminos', title: 'Términos y condiciones del cliente final', where: 'Enlace «Términos y Condiciones» de la casilla al comprar una membresía',
+        empty: 'Sin publicar: quien abra el enlace verá que el documento todavía no está disponible.' },
+    { key: 'cliente_privacidad', title: 'Política de privacidad del cliente final', where: 'Enlace «Política de Privacidad» de la casilla al comprar una membresía',
+        empty: 'Sin publicar: quien abra el enlace verá que el documento todavía no está disponible.' },
     { key: 'vendedor_fiscal', title: 'Declaraciones fiscales (TAX) del vendedor', where: 'Formulario fiscal del primer ingreso del vendedor',
         empty: 'Sin publicar: el formulario fiscal no se pedirá a los vendedores hasta que guardes un texto.' },
     { key: 'director_fiscal', title: 'Declaraciones fiscales (TAX) del director de ventas', where: 'Formulario fiscal del primer ingreso del director',

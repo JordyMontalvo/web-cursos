@@ -359,6 +359,11 @@
 
 <script src="/config.js"></script>
 <script>
+// Las acciones de contenido exigen la sesión del administrador
+function authHeaders() {
+    return { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('authToken')}` };
+}
+
 // ─────────────────────────────────────────────
 // State
 // ─────────────────────────────────────────────
@@ -601,7 +606,7 @@ async function saveEditChapter(chapterId) {
     try {
         const res = await fetch(apiUrl(`/api/courses/${courseId}/chapters/${chapterId}`), {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders(),
             body: JSON.stringify({ title: newTitle, description: newDesc })
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -651,7 +656,7 @@ async function saveEditEpisode(chapterId, episodeId) {
     try {
         const res = await fetch(apiUrl(`/api/courses/${courseId}/chapters/${chapterId}/episodes/${episodeId}`), {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders(),
             body: JSON.stringify({ title, videoUrl, duration, thumbnail })
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -686,7 +691,7 @@ async function saveNewChapter() {
     try {
         const res = await fetch(apiUrl(`/api/courses/${courseId}/chapters`), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders(),
             body: JSON.stringify({ title, description })
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -711,7 +716,7 @@ async function deleteChapter(e, chapterId) {
     if (!confirm(`¿Eliminar el capítulo "${chapter?.title}"? Se eliminarán todos sus episodios.`)) return;
 
     try {
-        const res = await fetch(apiUrl(`/api/courses/${courseId}/chapters/${chapterId}`), { method: 'DELETE' });
+        const res = await fetch(apiUrl(`/api/courses/${courseId}/chapters/${chapterId}`), { method: 'DELETE', headers: authHeaders() });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         showSaved();
         if (selectedChapterId === chapterId) {
@@ -738,7 +743,7 @@ async function addEpisode(chapterId) {
     try {
         const res = await fetch(apiUrl(`/api/courses/${courseId}/chapters/${chapterId}/episodes`), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders(),
             body: JSON.stringify({ title, videoUrl, duration, thumbnail })
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -757,7 +762,7 @@ async function deleteEpisode(chapterId, episodeId) {
     if (!confirm('¿Eliminar este episodio?')) return;
 
     try {
-        const res = await fetch(apiUrl(`/api/courses/${courseId}/chapters/${chapterId}/episodes/${episodeId}`), { method: 'DELETE' });
+        const res = await fetch(apiUrl(`/api/courses/${courseId}/chapters/${chapterId}/episodes/${episodeId}`), { method: 'DELETE', headers: authHeaders() });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         showSaved();
         await loadCourse();

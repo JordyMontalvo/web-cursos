@@ -220,6 +220,19 @@ async function run() {
     const adminUsers = await api('GET', '/api/admin/users', null, at);
     check('la lista de usuarios no expone datos fiscales', !JSON.stringify(adminUsers.data).includes('FICTICIO'));
 
+    console.log('\nCambio de contraseña desde el perfil');
+    await api('POST', '/api/auth/register-vendedor', person('clave@iatibet.test', { ref: directorMe.user?.sellerCode }));
+    const pw = (await api('POST', '/api/auth/login', { email: 'clave@iatibet.test', password: PASS })).data.token;
+    const NEW_PASS = 'Otra-Clave-456'; // valor ficticio, solo para esta base temporal
+    await expect('contraseña: faltan datos', 400, 'PUT', '/api/seller/password', { currentPassword: PASS }, pw);
+    await expect('contraseña: actual incorrecta', 400, 'PUT', '/api/seller/password', { currentPassword: 'incorrecta', newPassword: NEW_PASS }, pw);
+    await expect('contraseña: nueva demasiado corta', 400, 'PUT', '/api/seller/password', { currentPassword: PASS, newPassword: '123' }, pw);
+    await expect('contraseña: sin sesión', 401, 'PUT', '/api/seller/password', { currentPassword: PASS, newPassword: NEW_PASS });
+    await expect('contraseña: un cliente no puede', 403, 'PUT', '/api/seller/password', { currentPassword: PASS, newPassword: NEW_PASS }, ct);
+    await expect('contraseña: cambio correcto', 200, 'PUT', '/api/seller/password', { currentPassword: PASS, newPassword: NEW_PASS }, pw);
+    await expect('  la clave anterior ya no sirve', 401, 'POST', '/api/auth/login', { email: 'clave@iatibet.test', password: PASS });
+    await expect('  la clave nueva sirve', 200, 'POST', '/api/auth/login', { email: 'clave@iatibet.test', password: NEW_PASS });
+
     console.log('\nPermisos: estas acciones deben rechazarse');
     await expect('admin sin sesión', 401, 'GET', '/api/admin/users');
     await expect('cliente en panel admin', 403, 'GET', '/api/admin/users', null, ct);

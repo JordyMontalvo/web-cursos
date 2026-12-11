@@ -52,7 +52,7 @@ async function createCourse(courseData) {
     try {
         const response = await fetch(apiUrl('/api/courses'), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders(),
             body: JSON.stringify(courseData)
         });
 
@@ -75,7 +75,7 @@ async function updateCourse(id, courseData) {
     try {
         const response = await fetch(apiUrl(`/api/courses/${id}`), {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders(),
             body: JSON.stringify(courseData)
         });
 
@@ -101,7 +101,8 @@ async function deleteCourse(id, courseName) {
 
     try {
         const response = await fetch(apiUrl(`/api/courses/${id}`), {
-            method: 'DELETE'
+            method: 'DELETE',
+            headers: authHeaders()
         });
 
         const data = await response.json();
@@ -125,6 +126,7 @@ async function uploadImage(file) {
     try {
         const response = await fetch(apiUrl('/api/upload'), {
             method: 'POST',
+            headers: { 'Authorization': `Bearer ${adminToken()}` }, // sin Content-Type: lo pone el navegador
             body: formData
         });
 
@@ -516,7 +518,7 @@ async function editChapter(e, chapterId, currentTitle, currentDesc) {
     try {
         const response = await fetch(apiUrl(`/api/courses/${currentContentCourseId}/chapters/${chapterId}`), {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders(),
             body: JSON.stringify({ title: newTitle, description: newDesc })
         });
         if (response.ok) {
@@ -587,7 +589,7 @@ async function saveNewChapter() {
     try {
         const response = await fetch(apiUrl(`/api/courses/${currentContentCourseId}/chapters`), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders(),
             body: JSON.stringify({ title, description })
         });
 
@@ -618,7 +620,8 @@ async function deleteChapter(e, chapterId) {
 
     try {
         const response = await fetch(apiUrl(`/api/courses/${currentContentCourseId}/chapters/${chapterId}`), {
-            method: 'DELETE'
+            method: 'DELETE',
+            headers: authHeaders()
         });
 
         const data = await response.json();
@@ -671,7 +674,8 @@ async function deleteEpisode(e, chapterId, episodeId) {
 
     try {
         const response = await fetch(apiUrl(`/api/courses/${currentContentCourseId}/chapters/${chapterId}/episodes/${episodeId}`), {
-            method: 'DELETE'
+            method: 'DELETE',
+            headers: authHeaders()
         });
 
         const data = await response.json();

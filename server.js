@@ -1398,7 +1398,7 @@ app.get('/api/courses/:id', async (req, res) => {
     }
 });
 
-app.post('/api/courses', async (req, res) => {
+app.post('/api/courses', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const esp = ['basico', 'intermedio', 'avanzado'].includes(req.body.especializacion)
             ? req.body.especializacion
@@ -1423,7 +1423,7 @@ app.post('/api/courses', async (req, res) => {
     }
 });
 
-app.put('/api/courses/:id', async (req, res) => {
+app.put('/api/courses/:id', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const esp = ['basico', 'intermedio', 'avanzado'].includes(req.body.especializacion)
             ? req.body.especializacion
@@ -1452,7 +1452,7 @@ app.put('/api/courses/:id', async (req, res) => {
     }
 });
 
-app.delete('/api/courses/:id', async (req, res) => {
+app.delete('/api/courses/:id', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const course = await Course.findByIdAndDelete(req.params.id);
         if (course) res.json({ success: true, message: 'Curso eliminado', course });
@@ -1463,7 +1463,7 @@ app.delete('/api/courses/:id', async (req, res) => {
 });
 
 // Capítulos
-app.post('/api/courses/:id/chapters', async (req, res) => {
+app.post('/api/courses/:id/chapters', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const course = await Course.findById(req.params.id);
         if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
@@ -1480,7 +1480,7 @@ app.post('/api/courses/:id/chapters', async (req, res) => {
     }
 });
 
-app.put('/api/courses/:courseId/chapters/:chapterId', async (req, res) => {
+app.put('/api/courses/:courseId/chapters/:chapterId', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const course = await Course.findById(req.params.courseId);
         if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
@@ -1496,7 +1496,7 @@ app.put('/api/courses/:courseId/chapters/:chapterId', async (req, res) => {
     }
 });
 
-app.delete('/api/courses/:courseId/chapters/:chapterId', async (req, res) => {
+app.delete('/api/courses/:courseId/chapters/:chapterId', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const course = await Course.findById(req.params.courseId);
         if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
@@ -1509,7 +1509,7 @@ app.delete('/api/courses/:courseId/chapters/:chapterId', async (req, res) => {
 });
 
 // Episodios
-app.post('/api/courses/:courseId/chapters/:chapterId/episodes', async (req, res) => {
+app.post('/api/courses/:courseId/chapters/:chapterId/episodes', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const course = await Course.findById(req.params.courseId);
         if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
@@ -1530,7 +1530,7 @@ app.post('/api/courses/:courseId/chapters/:chapterId/episodes', async (req, res)
     }
 });
 
-app.put('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', async (req, res) => {
+app.put('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const course = await Course.findById(req.params.courseId);
         if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
@@ -1551,7 +1551,7 @@ app.put('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', async 
     }
 });
 
-app.delete('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', async (req, res) => {
+app.delete('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const course = await Course.findById(req.params.courseId);
         if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
@@ -1566,7 +1566,7 @@ app.delete('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', asy
 });
 
 // Subir imagen
-app.post('/api/upload', upload.single('image'), (req, res) => {
+app.post('/api/upload', authMiddleware, adminMiddleware, upload.single('image'), (req, res) => {
     if (!req.file) return res.status(400).json({ success: false, message: 'No se subió ninguna imagen' });
     res.json({ success: true, imageUrl: '/uploads/' + req.file.filename });
 });
@@ -1752,6 +1752,29 @@ app.get('/api/seller/profile', authMiddleware, sellerMiddleware, async (req, res
 app.put('/api/seller/profile', authMiddleware, sellerMiddleware, async (req, res) => {
     // Punto 12: Mi perfil es de solo consulta
     res.status(403).json({ success: false, message: 'Tus datos personales son de solo consulta. Para modificarlos, contacta con la empresa.' });
+});
+
+// Cambio de contraseña desde el perfil
+app.put('/api/seller/password', authMiddleware, sellerMiddleware, async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body || {};
+        if (!currentPassword || !newPassword) {
+            return res.status(400).json({ success: false, message: 'Debes ingresar tu contraseña actual y la nueva contraseña.' });
+        }
+        if (typeof newPassword !== 'string' || newPassword.length < 6) {
+            return res.status(400).json({ success: false, message: 'La nueva contraseña debe tener al menos 6 caracteres.' });
+        }
+        const seller = await User.findById(req.user.id);
+        if (!seller) return res.status(404).json({ success: false, message: 'Vendedor no encontrado' });
+        if (!(await seller.comparePassword(currentPassword))) {
+            return res.status(400).json({ success: false, message: 'La contraseña actual es incorrecta.' });
+        }
+        seller.password = newPassword;
+        await seller.save();
+        res.json({ success: true, message: 'Contraseña actualizada exitosamente.' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error' });
+    }
 });
 
 // Lista de referidos del vendedor
