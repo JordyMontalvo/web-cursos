@@ -1426,6 +1426,10 @@
 
         #btnConfirm:disabled { opacity: .45; cursor: not-allowed; }
 
+        /* Cupón: el campo se encoge y el botón no se recorta en pantallas angostas */
+        #couponInput { min-width: 0; }
+        #couponInput + button { flex-shrink: 0; }
+
         /* Cabecera en celular: sin cortes en la marca ni en los botones */
         @media (max-width: 480px) {
             .memb-header .logo-wrap { gap: .5rem; }
@@ -1692,7 +1696,7 @@
             <button class="checkout-close-btn" onclick="closeModal()" title="Cerrar">✕</button>
 
             <h3 style="margin-top: 0;">Adquirir Membresía</h3>
-            <p style="margin-bottom: 0.65rem; font-size: 0.82rem; color: rgba(255,255,255,0.5);">Completa tu compra y accede inmediatamente a todos los cursos.</p>
+            <p style="margin-bottom: 0.65rem; font-size: 0.82rem; color: rgba(255,255,255,0.5);">Completa tu compra y accede al instante a todos los capítulos disponibles, más los nuevos estrenos de lunes a viernes.</p>
 
             <!-- RESUMEN DEL PLAN -->
             <div class="plan-summary">
