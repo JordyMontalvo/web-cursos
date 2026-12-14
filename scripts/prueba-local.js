@@ -132,7 +132,8 @@ async function run() {
     await expect('director: directores', 200, 'GET', '/api/director/directors', null, director.token);
 
     console.log('\nTextos legales');
-    const keys = ['vendedor_terminos', 'director_terminos', 'cliente_terminos', 'cliente_privacidad'];
+    const keys = ['vendedor_terminos', 'director_terminos', 'cliente_enlace'];
+    const sample = k => k === 'cliente_enlace' ? 'https://example.com/terminos' : `## Nuevo ${k}\n\nTexto de prueba`;
     const readAll = async () => {
         const all = {};
         for (const k of keys) all[k] = (await api('GET', `/api/legal/${k}`)).data.document?.content;
@@ -141,18 +142,23 @@ async function run() {
     let before = await readAll();
     check('vendedor y director conservan su texto original',
         before.vendedor_terminos?.includes('Programa') && before.director_terminos?.includes('Contrato del Director de Ventas'));
-    check('documentos del cliente empiezan sin publicar', before.cliente_terminos === '' && before.cliente_privacidad === '');
+    check('el cliente tiene un único enlace ya puesto',
+        before.cliente_enlace === 'https://iatibet.com/terminos-y-condiciones-y-politica-de-privacidad-iatibet-llc/');
     await expect('admin lista los textos', 200, 'GET', '/api/admin/legal', null, at);
     for (const k of keys) {
-        await expect(`guardar ${k}`, 200, 'PUT', `/api/admin/legal/${k}`, { content: `## Nuevo ${k}\n\nTexto de prueba` }, at);
+        await expect(`guardar ${k}`, 200, 'PUT', `/api/admin/legal/${k}`, { content: sample(k) }, at);
         const after = await readAll();
         check(`  cambia ${k} y no los demás`,
-            keys.every(o => (o === k ? after[o] === `## Nuevo ${k}\n\nTexto de prueba` : after[o] === before[o])));
+            keys.every(o => (o === k ? after[o] === sample(k) : after[o] === before[o])));
         before = after;
     }
     await expect('modificar un texto ya guardado', 200, 'PUT', '/api/admin/legal/vendedor_terminos', { content: 'Segunda versión' }, at);
     check('  se ve la versión modificada', (await readAll()).vendedor_terminos === 'Segunda versión');
     await expect('texto vacío rechazado', 400, 'PUT', '/api/admin/legal/vendedor_terminos', { content: '   ' }, at);
+    for (const bad of ['texto suelto', 'javascript:alert(1)', 'http://example.com']) {
+        await expect(`enlace no válido rechazado (${bad})`, 400, 'PUT', '/api/admin/legal/cliente_enlace', { content: bad }, at);
+    }
+    await expect('los textos antiguos del cliente ya no existen', 404, 'GET', '/api/legal/cliente_terminos');
     await expect('documento inexistente', 404, 'GET', '/api/legal/otro');
     await expect('guardar documento inexistente', 404, 'PUT', '/api/admin/legal/otro', { content: 'x' }, at);
     await expect('guardar texto sin sesión', 401, 'PUT', '/api/admin/legal/vendedor_terminos', { content: 'x' });

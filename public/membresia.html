@@ -1862,7 +1862,7 @@
             <!-- ACEPTACIÓN: una casilla; cada enlace abre su documento en otra ventana -->
             <label class="checkout-terms" for="checkoutAcceptTerms">
                 <input type="checkbox" id="checkoutAcceptTerms" onchange="syncCheckoutAcceptance()">
-                <span>He leído y acepto los <a href="/legal.html?doc=cliente_terminos" target="_blank" rel="noopener">Términos y Condiciones</a> y la <a href="/legal.html?doc=cliente_privacidad" target="_blank" rel="noopener">Política de Privacidad</a> de IATIBET LLC</span>
+                <span>He leído y acepto los <a href="https://iatibet.com/terminos-y-condiciones-y-politica-de-privacidad-iatibet-llc/" data-legal-link target="_blank" rel="noopener">Términos y Condiciones y la Política de Privacidad</a> de IATIBET LLC</span>
             </label>
             <div class="checkout-field-error" id="checkoutTermsError" style="margin-bottom: 0.4rem;">Debes aceptar los términos para continuar</div>
 
@@ -3165,6 +3165,7 @@
             })();
         })();
     </script>
+    <script src="/legal-link.js?v=1"></script>
 </body>
 
 </html>
