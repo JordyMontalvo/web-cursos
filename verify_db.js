@@ -1,7 +1,11 @@
+require('dotenv').config();
 const mongoose = require('mongoose');
 const Course = require('./models/Course');
 
-const REMOTE_URI = 'mongodb://admin:ADMIN_sifrah@ec2-18-220-240-71.us-east-2.compute.amazonaws.com:27017/cursos_db?authSource=admin';
+const REMOTE_URI = process.env.MONGODB_URI;
+if (!REMOTE_URI) {
+    throw new Error('MONGODB_URI no está definido en variables de entorno');
+}
 
 async function checkDatabase() {
     try {

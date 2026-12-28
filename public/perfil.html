@@ -415,6 +415,18 @@
                         </div>
                         <button type="submit" class="btn-premium" id="btnUpdatePassword">Actualizar Contraseña</button>
                     </form>
+
+                    <div class="panel-card" style="margin-top:1.5rem;">
+                        <div class="panel-header">
+                            <h2 class="panel-title">Dispositivos conectados (máx. 3)</h2>
+                        </div>
+                        <p style="font-size:0.85rem; opacity:0.7; margin:0 0 1rem;">
+                            Tu cuenta permite hasta 3 sesiones simultáneas. Cierra cualquier dispositivo que no reconozcas.
+                        </p>
+                        <div id="activeSessionsList" style="display:flex; flex-direction:column; gap:0.65rem;">
+                            <div style="opacity:0.5; font-size:0.85rem;">Cargando sesiones activas...</div>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- TAB: FACTURACIÓN / SUSCRIPCIÓN -->
@@ -441,12 +453,15 @@
                         </div>
 
                         <div style="margin-top:2rem; padding:1.5rem; background:rgba(124, 58, 237, 0.05); border-radius:18px; border:1px solid rgba(124, 58, 237, 0.1);">
-                            <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
                                 <div>
-                                    <h4 style="font-weight:700; margin-bottom:0.25rem;">¿Deseas mejorar tu plan?</h4>
-                                    <p style="font-size:0.85rem; opacity:0.6;">Obtén acceso a mentorías grupales y certificados premium.</p>
+                                    <h4 style="font-weight:700; margin-bottom:0.25rem;">Gestiona tu suscripción</h4>
+                                    <p style="font-size:0.85rem; opacity:0.6;">Cambia tu plan, actualiza tu tarjeta o cancela tu renovación automática.</p>
                                 </div>
-                                <a href="/membresia" class="btn-premium" style="width:auto; padding:0.75rem 1.5rem; font-size:0.9rem;">Ver Planes</a>
+                                <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
+                                    <button type="button" onclick="openBillingPortal()" class="btn-premium" style="width:auto; padding:0.75rem 1.25rem; font-size:0.85rem; background:rgba(255,255,255,0.1);">Gestionar / Cancelar</button>
+                                    <a href="/membresia" class="btn-premium" style="width:auto; padding:0.75rem 1.5rem; font-size:0.9rem;">Ver Planes</a>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -641,7 +656,74 @@
             if (window.updateHeader) updateHeader();
         }
 
+        async function loadActiveSessions() {
+            const container = document.getElementById('activeSessionsList');
+            if (!container) return;
+            try {
+                const res = await fetch(apiUrl('/api/auth/sessions'), { headers: { 'Authorization': `Bearer ${token}` } });
+                const data = await res.json();
+                if (!data.success) {
+                    container.innerHTML = `<div style="opacity:0.6; font-size:0.85rem;">No se pudieron cargar las sesiones.</div>`;
+                    return;
+                }
+                const sessions = data.sessions || [];
+                if (!sessions.length) {
+                    container.innerHTML = `<div style="opacity:0.6; font-size:0.85rem;">No hay sesiones activas.</div>`;
+                    return;
+                }
+                container.innerHTML = sessions.map((s) => `
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:0.85rem 1rem; border-radius:12px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1);">
+                        <div>
+                            <div style="font-weight:700; font-size:0.9rem;">${s.deviceLabel || 'Dispositivo'} ${s.isCurrent ? '<span style="color:#4FFFB0; font-size:0.75rem;">(Este dispositivo)</span>' : ''}</div>
+                            <div style="font-size:0.78rem; opacity:0.6;">IP: ${s.ipAddress || '—'} · Última actividad: ${s.lastSeenAt ? new Date(s.lastSeenAt).toLocaleString('es-PE') : '—'}</div>
+                        </div>
+                        <button type="button" onclick="revokeDeviceSession('${s.id}', ${!!s.isCurrent})" style="background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.4); color:#FCA5A5; padding:0.45rem 0.85rem; border-radius:8px; cursor:pointer; font-size:0.78rem; font-weight:700;">Cerrar</button>
+                    </div>
+                `).join('');
+            } catch {
+                container.innerHTML = `<div style="opacity:0.6; font-size:0.85rem;">Error de conexión cargando sesiones.</div>`;
+            }
+        }
+
+        async function revokeDeviceSession(id, isCurrent) {
+            try {
+                const res = await fetch(apiUrl('/api/auth/sessions/' + id), {
+                    method: 'DELETE',
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                const data = await res.json();
+                if (!data.success) return showToast(data.message || 'No se pudo cerrar', 'error');
+                if (isCurrent) {
+                    localStorage.removeItem('authToken');
+                    localStorage.removeItem('authUser');
+                    window.location.href = '/login';
+                    return;
+                }
+                showToast('Sesión cerrada exitosamente');
+                loadActiveSessions();
+            } catch {
+                showToast('Error cerrando sesión', 'error');
+            }
+        }
+
+        async function openBillingPortal() {
+            try {
+                const res = await fetch(apiUrl('/api/stripe/customer-portal'), {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success || !data.url) {
+                    return showToast(data.message || 'No tienes una suscripción Stripe activa.', 'error');
+                }
+                window.location.href = data.url;
+            } catch {
+                showToast('Error abriendo el portal de facturación', 'error');
+            }
+        }
+
         loadProfile();
+        loadActiveSessions();
     </script>
     <style>@keyframes slideIn { from { transform:translateX(30px); opacity:0; } to { transform:translateX(0); opacity:1; } }</style>
 </body>

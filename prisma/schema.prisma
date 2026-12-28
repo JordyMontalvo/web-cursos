@@ -1,0 +1,424 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                       String    @id @default(uuid()) @db.Uuid
+  legacyMongoId            String?   @unique @map("legacy_mongo_id") @db.VarChar(24)
+  name                     String
+  lastName                 String?   @map("last_name")
+  email                    String    @unique
+  phone                    String?
+  country                  String?
+  city                     String?
+  address                  String?
+  documentType             String?   @map("document_type")
+  documentNumber           String?   @map("document_number")
+  termsAccepted            Boolean   @default(false) @map("terms_accepted")
+  termsAcceptedAt          DateTime? @map("terms_accepted_at") @db.Timestamptz(6)
+  termsVersion             String    @default("1.0") @map("terms_version")
+  contractVersion          String?   @map("contract_version")
+  contractAcceptedAt       DateTime? @map("contract_accepted_at") @db.Timestamptz(6)
+  birthDate                String?   @map("birth_date")
+  passwordHash             String?   @map("password_hash")
+  googleId                 String?   @unique @map("google_id")
+  githubId                 String?   @unique @map("github_id")
+  avatar                   String?
+  provider                 String    @default("local")
+  resetPasswordToken       String?   @map("reset_password_token")
+  resetPasswordExpires     DateTime? @map("reset_password_expires") @db.Timestamptz(6)
+  role                     String    @default("user")
+  sellerCode               String?   @unique @map("seller_code")
+  referredById             String?   @map("referred_by_id") @db.Uuid
+  registeredRole           String?   @map("registered_role")
+  invitedByRole            String?   @map("invited_by_role")
+  teamDirectorId           String?   @map("team_director_id") @db.Uuid
+  sellerBalance            Decimal   @default(0) @map("seller_balance") @db.Decimal(12, 2)
+  sellerCommission         Decimal   @default(10) @map("seller_commission") @db.Decimal(5, 2)
+  activeMembershipId       String?   @map("active_membership_id") @db.Uuid
+  membershipExpiresAt      DateTime? @map("membership_expires_at") @db.Timestamptz(6)
+  membershipPlan           String?   @map("membership_plan")
+  membershipAutoRenew      Boolean   @default(false) @map("membership_auto_renew")
+  membershipCanceledAt     DateTime? @map("membership_canceled_at") @db.Timestamptz(6)
+  membershipCancelReason   String    @default("") @map("membership_cancel_reason")
+  stripeCustomerId         String?   @unique @map("stripe_customer_id")
+  izipayPaymentMethodToken String    @default("") @map("izipay_payment_method_token")
+  izipayLastOrderId        String    @default("") @map("izipay_last_order_id")
+  progress                 Json      @default("{}")
+  permissions              String[]  @default([])
+  canCreate                Boolean   @default(true) @map("can_create")
+  canEdit                  Boolean   @default(true) @map("can_edit")
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  referredBy        User?              @relation("UserReferrals", fields: [referredById], references: [id], onDelete: SetNull)
+  referrals         User[]             @relation("UserReferrals")
+  teamDirector      User?              @relation("DirectorTeam", fields: [teamDirectorId], references: [id], onDelete: SetNull)
+  teamMembers       User[]             @relation("DirectorTeam")
+  activeMembership  Membership?        @relation("ActiveMembership", fields: [activeMembershipId], references: [id], onDelete: SetNull)
+  sessions          UserSession[]
+  taxProfile        TaxProfile?
+  subscriptions     Subscription[]
+  payments          Payment[]          @relation("PaymentUser")
+  salesOwnerOf      Payment[]          @relation("PaymentSalesOwner")
+  teamDirectorOf    Payment[]          @relation("PaymentTeamDirector")
+  transactions      Transaction[]      @relation("TransactionUser")
+  sourceOfTx        Transaction[]      @relation("TransactionSourceUser")
+  couponRedemptions CouponRedemption[]
+
+  @@index([referredById])
+  @@index([teamDirectorId])
+  @@index([role])
+  @@map("users")
+}
+
+model UserSession {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  jti         String    @unique
+  deviceLabel String    @map("device_label")
+  userAgent   String    @map("user_agent")
+  ipAddress   String    @map("ip_address")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastSeenAt  DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt, expiresAt])
+  @@map("user_sessions")
+}
+
+model TaxProfile {
+  id                   String   @id @default(uuid()) @db.Uuid
+  userId               String   @unique @map("user_id") @db.Uuid
+  role                 String
+  legalName            String   @map("legal_name")
+  citizenshipCountry   String   @map("citizenship_country")
+  taxId                String   @map("tax_id")
+  street               String
+  city                 String
+  state                String
+  postalCode           String   @map("postal_code")
+  declarationText      String   @map("declaration_text")
+  declarationVersion   String   @map("declaration_version")
+  accountEmail         String   @map("account_email")
+  ipAddress            String   @map("ip_address")
+  usExclusionConfirmed Boolean  @map("us_exclusion_confirmed")
+  truthCertified       Boolean  @map("truth_certified")
+  signature            String
+  signedAt             DateTime @map("signed_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("tax_profiles")
+}
+
+model Category {
+  id            String   @id @default(uuid()) @db.Uuid
+  legacyMongoId String?  @unique @map("legacy_mongo_id") @db.VarChar(24)
+  name          String   @unique
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  courses Course[]
+
+  @@map("categories")
+}
+
+model Course {
+  id                  String   @id @default(uuid()) @db.Uuid
+  legacyMongoId       String?  @unique @map("legacy_mongo_id") @db.VarChar(24)
+  name                String
+  categoryId          String?  @map("category_id") @db.Uuid
+  category            String
+  especializacion     String   @default("basico")
+  order               Int      @default(0)
+  thumbnail           String   @default("/images/default-course.jpg")
+  description         String?
+  videoUrl            String?  @map("video_url")
+  bunnyLibraryId      String?  @map("bunny_library_id")
+  bunnyTrailerVideoId String?  @map("bunny_trailer_video_id")
+  featured            Boolean  @default(false)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  categoryRef Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  chapters    Chapter[]
+
+  @@index([categoryId])
+  @@index([featured])
+  @@map("courses")
+}
+
+model Chapter {
+  id            String  @id @default(uuid()) @db.Uuid
+  legacyMongoId String? @unique @map("legacy_mongo_id") @db.VarChar(24)
+  courseId      String  @map("course_id") @db.Uuid
+  title         String
+  description   String?
+  order         Int     @default(0)
+
+  course   Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  episodes Episode[]
+
+  @@index([courseId, order])
+  @@map("chapters")
+}
+
+model Episode {
+  id             String  @id @default(uuid()) @db.Uuid
+  legacyMongoId  String? @unique @map("legacy_mongo_id") @db.VarChar(24)
+  chapterId      String  @map("chapter_id") @db.Uuid
+  title          String
+  videoUrl       String  @default("") @map("video_url")
+  bunnyLibraryId String? @map("bunny_library_id")
+  bunnyVideoId   String? @map("bunny_video_id")
+  duration       String?
+  description    String?
+  thumbnail      String  @default("")
+  order          Int     @default(0)
+
+  chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+
+  @@index([chapterId, order])
+  @@map("episodes")
+}
+
+model Membership {
+  id               String   @id @default(uuid()) @db.Uuid
+  legacyMongoId    String?  @unique @map("legacy_mongo_id") @db.VarChar(24)
+  name             String
+  planType         String?  @map("plan_type")
+  description      String   @default("")
+  price            Decimal  @db.Decimal(10, 2)
+  currency         String   @default("USD")
+  durationDays     Int      @default(30) @map("duration_days")
+  stripePriceId    String?  @unique @map("stripe_price_id")
+  badge            String   @default("")
+  color            String   @default("#7C3AED")
+  buttonColor      String   @default("#7C3AED") @map("button_color")
+  icon             String   @default("🚀")
+  features         String[] @default([])
+  sellerCommission Decimal  @default(0) @map("seller_commission") @db.Decimal(5, 2)
+  isActive         Boolean  @default(true) @map("is_active")
+  order            Int      @default(0)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  activeUsers       User[]             @relation("ActiveMembership")
+  subscriptions     Subscription[]
+  payments          Payment[]
+  transactions      Transaction[]
+  couponLinks       CouponMembership[]
+  couponRedemptions CouponRedemption[]
+
+  @@index([planType])
+  @@map("memberships")
+}
+
+model Subscription {
+  id                   String    @id @default(uuid()) @db.Uuid
+  userId               String    @map("user_id") @db.Uuid
+  membershipId         String?   @map("membership_id") @db.Uuid
+  provider             String    @default("stripe")
+  stripeSubscriptionId String?   @unique @map("stripe_subscription_id")
+  stripeCustomerId     String?   @map("stripe_customer_id")
+  status               String    @default("active")
+  currentPeriodStart   DateTime? @map("current_period_start") @db.Timestamptz(6)
+  currentPeriodEnd     DateTime? @map("current_period_end") @db.Timestamptz(6)
+  cancelAtPeriodEnd    Boolean   @default(false) @map("cancel_at_period_end")
+  canceledAt           DateTime? @map("canceled_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  membership Membership? @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  payments   Payment[]
+
+  @@index([userId, status])
+  @@map("subscriptions")
+}
+
+model Payment {
+  id                    String   @id @default(uuid()) @db.Uuid
+  legacyMongoId         String?  @unique @map("legacy_mongo_id") @db.VarChar(24)
+  orderId               String?  @unique @map("order_id")
+  userId                String   @map("user_id") @db.Uuid
+  membershipId          String?  @map("membership_id") @db.Uuid
+  subscriptionId        String?  @map("subscription_id") @db.Uuid
+  provider              String   @default("stripe")
+  kind                  String   @default("checkout")
+  status                String   @default("pending")
+  amountCents           Int      @default(0) @map("amount_cents")
+  refundedAmountCents   Int      @default(0) @map("refunded_amount_cents")
+  currency              String   @default("USD")
+  stripePaymentIntentId String?  @unique @map("stripe_payment_intent_id")
+  stripeInvoiceId       String?  @map("stripe_invoice_id")
+  stripeChargeId        String?  @map("stripe_charge_id")
+  salesOwnerId          String?  @map("sales_owner_id") @db.Uuid
+  salesOwnerRole        String?  @map("sales_owner_role")
+  teamDirectorId        String?  @map("team_director_id") @db.Uuid
+  raw                   Json     @default("{}")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user         User          @relation("PaymentUser", fields: [userId], references: [id], onDelete: Restrict)
+  membership   Membership?   @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  salesOwner   User?         @relation("PaymentSalesOwner", fields: [salesOwnerId], references: [id], onDelete: SetNull)
+  teamDirector User?         @relation("PaymentTeamDirector", fields: [teamDirectorId], references: [id], onDelete: SetNull)
+
+  @@index([salesOwnerId, status, createdAt])
+  @@index([teamDirectorId, status, createdAt])
+  @@index([userId, createdAt])
+  @@map("payments")
+}
+
+model StripeWebhookEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  stripeEventId String   @unique @map("stripe_event_id")
+  eventType     String   @map("event_type")
+  status        String   @default("processed")
+  payload       Json
+  errorMessage  String?  @map("error_message")
+  processedAt   DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
+
+  @@map("stripe_webhook_events")
+}
+
+model Transaction {
+  id            String   @id @default(uuid()) @db.Uuid
+  legacyMongoId String?  @unique @map("legacy_mongo_id") @db.VarChar(24)
+  userId        String   @map("user_id") @db.Uuid
+  type          String   @default("commission")
+  amount        Decimal  @db.Decimal(12, 2)
+  status        String   @default("completed")
+  description   String?
+  orderId       String   @default("") @map("order_id")
+  sourceUserId  String?  @map("source_user_id") @db.Uuid
+  membershipId  String?  @map("membership_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user       User        @relation("TransactionUser", fields: [userId], references: [id], onDelete: Restrict)
+  sourceUser User?       @relation("TransactionSourceUser", fields: [sourceUserId], references: [id], onDelete: SetNull)
+  membership Membership? @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@map("transactions")
+}
+
+model Coupon {
+  id             String    @id @default(uuid()) @db.Uuid
+  legacyMongoId  String?   @unique @map("legacy_mongo_id") @db.VarChar(24)
+  code           String    @unique
+  description    String    @default("")
+  type           String
+  value          Decimal   @db.Decimal(10, 2)
+  currency       String    @default("USD")
+  startsAt       DateTime? @map("starts_at") @db.Timestamptz(6)
+  endsAt         DateTime? @map("ends_at") @db.Timestamptz(6)
+  isActive       Boolean   @default(true) @map("is_active")
+  maxRedemptions Int       @default(0) @map("max_redemptions")
+  redeemedCount  Int       @default(0) @map("redeemed_count")
+  perUserLimit   Int       @default(0) @map("per_user_limit")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  memberships CouponMembership[]
+  redemptions CouponRedemption[]
+
+  @@map("coupons")
+}
+
+model CouponMembership {
+  couponId     String @map("coupon_id") @db.Uuid
+  membershipId String @map("membership_id") @db.Uuid
+
+  coupon     Coupon     @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@id([couponId, membershipId])
+  @@map("coupon_memberships")
+}
+
+model CouponRedemption {
+  id            String   @id @default(uuid()) @db.Uuid
+  legacyMongoId String?  @unique @map("legacy_mongo_id") @db.VarChar(24)
+  couponId      String   @map("coupon_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  membershipId  String   @map("membership_id") @db.Uuid
+  orderId       String?  @unique @map("order_id")
+  redeemedAt    DateTime @default(now()) @map("redeemed_at") @db.Timestamptz(6)
+
+  coupon     Coupon     @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@index([couponId, userId, membershipId])
+  @@map("coupon_redemptions")
+}
+
+model Banner {
+  id            String   @id @default(uuid()) @db.Uuid
+  legacyMongoId String?  @unique @map("legacy_mongo_id") @db.VarChar(24)
+  title         String   @default("")
+  subtitle      String   @default("")
+  imageUrl      String   @map("image_url")
+  linkUrl       String   @default("") @map("link_url")
+  order         Int      @default(0)
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("banners")
+}
+
+model LegalDocument {
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique
+  content   String
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("legal_documents")
+}
+
+model LandingConfig {
+  id                   String   @id @default(uuid()) @db.Uuid
+  heroTitle            String   @default("Aprende sin limites, crece sin barreras") @map("hero_title")
+  heroSubtitle         String   @default("Acceso completo a todos los cursos de la plataforma. Cancela cuando quieras. Sin contratos.") @map("hero_subtitle")
+  heroTrustItems       Json     @default("[]") @map("hero_trust_items")
+  featuresTitle        String   @default("Todo lo que obtienes con tu membresía") @map("features_title")
+  featuresSubtitle     String   @default("Diseñado para que aprendas más rápido y avances en tu carrera") @map("features_subtitle")
+  features             Json     @default("[]")
+  faqTitle             String   @default("Preguntas frecuentes") @map("faq_title")
+  faqSubtitle          String   @default("Todo lo que necesitas saber antes de suscribirte") @map("faq_subtitle")
+  faqs                 Json     @default("[]")
+  guaranteeTitle       String   @default("Garantía de satisfacción de 7 días") @map("guarantee_title")
+  guaranteeDescription String   @default("Prueba nuestra plataforma sin riesgo. Si dentro de los primeros 7 días no estás completamente satisfecho, te devolvemos el 100% de tu dinero. Sin preguntas, sin complicaciones.") @map("guarantee_description")
+  guaranteeIcon        String   @default("🛡️") @map("guarantee_icon")
+  updatedAt            DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("landing_configs")
+}
+
+model Settings {
+  id                             String    @id @default(uuid()) @db.Uuid
+  presentationVideoUrl           String    @default("") @map("presentation_video_url")
+  presentationVideoTitle         String    @default("") @map("presentation_video_title")
+  companyName                    String    @default("IATIBET ZUREON") @map("company_name")
+  logoUrl                        String    @default("") @map("logo_url")
+  membershipOfferBannerText      String    @default("") @map("membership_offer_banner_text")
+  membershipOfferDurationHours   Int       @default(0) @map("membership_offer_duration_hours")
+  membershipOfferDurationMinutes Int       @default(0) @map("membership_offer_duration_minutes")
+  membershipShowFaq              Boolean   @default(true) @map("membership_show_faq")
+  membershipOfferEndsAt          DateTime? @map("membership_offer_ends_at") @db.Timestamptz(6)
+  updatedAt                      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("settings")
+}

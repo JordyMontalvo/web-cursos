@@ -1,6 +1,10 @@
+require('dotenv').config();
 const mongoose = require('mongoose');
 
-const REMOTA_URI = "mongodb+srv://iatibet:iatibet2025@atibet.u0vvt.mongodb.net/iatibet?retryWrites=true&w=majority&appName=atibet";
+const REMOTA_URI = process.env.MONGODB_URI;
+if (!REMOTA_URI) {
+    throw new Error('MONGODB_URI no está definido en variables de entorno');
+}
 
 // Definir esquemas para evitar requerir server.js
 const userSchema = new mongoose.Schema({

@@ -118,13 +118,15 @@ async function deleteCourse(id, courseName) {
     }
 }
 
-async function uploadImage(file) {
+async function uploadImage(file, folder = 'general') {
     const formData = new FormData();
     formData.append('image', file);
+    const adminToken = localStorage.getItem('authToken') || '';
 
     try {
-        const response = await fetch(apiUrl('/api/upload'), {
+        const response = await fetch(apiUrl(`/api/upload?folder=${encodeURIComponent(folder)}`), {
             method: 'POST',
+            headers: adminToken ? { 'Authorization': `Bearer ${adminToken}` } : {},
             body: formData
         });
 
@@ -344,23 +346,22 @@ async function previewImage(input) {
     const file = input.files[0];
 
     if (file) {
-        // Validación de tamaño (ej: para evitar que base64 sobrepase el límite de MongoDB de 16MB)
-        if (file.size > 2 * 1024 * 1024) {
-            showToast('La imagen es demasiado grande. Máximo 2MB.', 'error');
+        if (file.size > 5 * 1024 * 1024) {
+            showToast('La imagen es demasiado grande. Máximo 5MB.', 'error');
             input.value = '';
             return;
         }
 
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            preview.innerHTML = `<img src="${e.target.result}" alt="Preview">`;
-            preview.classList.add('active');
-
-            // Asignar base64 directamente al campo de texto
-            document.getElementById('thumbnailUrl').value = e.target.result;
-            showToast('Imagen cargada y convertida a texto exitosamente', 'info');
-        };
-        reader.readAsDataURL(file);
+        showToast('Subiendo portada a Cloudflare R2...', 'info');
+        const imageUrl = await uploadImage(file, 'cursos');
+        if (!imageUrl) {
+            input.value = '';
+            return;
+        }
+        preview.innerHTML = `<img src="${imageUrl}" alt="Preview">`;
+        preview.classList.add('active');
+        document.getElementById('thumbnailUrl').value = imageUrl;
+        showToast('Portada subida a Cloudflare R2 exitosamente', 'success');
     }
 }
 
@@ -2202,19 +2203,21 @@ async function previewConfigLogo(input) {
     const preview = document.getElementById('configLogoPreview');
     const file = input.files[0];
     if (file) {
-        if (file.size > 1 * 1024 * 1024) { // 1MB para el logo
-            showToast('La imagen es demasiado grande. Máximo 1MB.', 'error');
+        if (file.size > 2 * 1024 * 1024) {
+            showToast('La imagen es demasiado grande. Máximo 2MB.', 'error');
             input.value = '';
             return;
         }
 
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            preview.style.backgroundImage = `url('${e.target.result}')`;
-            document.getElementById('configLogoUrl').value = e.target.result;
-            showToast('Logo cargado correctamente', 'info');
-        };
-        reader.readAsDataURL(file);
+        showToast('Subiendo logo a Cloudflare R2...', 'info');
+        const imageUrl = await uploadImage(file, 'branding');
+        if (!imageUrl) {
+            input.value = '';
+            return;
+        }
+        preview.style.backgroundImage = `url('${imageUrl}')`;
+        document.getElementById('configLogoUrl').value = imageUrl;
+        showToast('Logo subido a Cloudflare R2 correctamente', 'success');
     }
 }
 
@@ -2382,22 +2385,22 @@ async function previewBannerImage(input) {
     const preview = document.getElementById('bannerImagePreview');
     const file = input.files[0];
     if (file) {
-        if (file.size > 2 * 1024 * 1024) {
-            showToast('La imagen es demasiado grande. Máximo 2MB.', 'error');
+        if (file.size > 5 * 1024 * 1024) {
+            showToast('La imagen es demasiado grande. Máximo 5MB.', 'error');
             input.value = '';
             return;
         }
 
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            preview.innerHTML = `<img src="${e.target.result}" alt="Preview">`;
-            preview.classList.add('active');
-
-            // Asignar base64 al URL del banner
-            document.getElementById('bannerImageUrl').value = e.target.result;
-            showToast('Imagen del banner cargada correctamente', 'info');
-        };
-        reader.readAsDataURL(file);
+        showToast('Subiendo banner a Cloudflare R2...', 'info');
+        const imageUrl = await uploadImage(file, 'banners');
+        if (!imageUrl) {
+            input.value = '';
+            return;
+        }
+        preview.innerHTML = `<img src="${imageUrl}" alt="Preview">`;
+        preview.classList.add('active');
+        document.getElementById('bannerImageUrl').value = imageUrl;
+        showToast('Banner subido a Cloudflare R2 correctamente', 'success');
     }
 }
 

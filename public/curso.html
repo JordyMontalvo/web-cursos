@@ -867,7 +867,7 @@
             list.innerHTML = html;
         }
 
-        function playEpisode(idx) {
+        async function playEpisode(idx) {
             if (idx < 0 || idx >= allEpisodes.length) return;
             currentEpisodeIndex = idx;
             const ep = allEpisodes[idx];
@@ -876,9 +876,29 @@
             document.getElementById('curEpisodeTitle').textContent = ep.title;
             document.getElementById('curDuration').textContent = ep.duration || '--:--';
 
-            // Actualizar video
+            // Actualizar video (Bunny Stream firmado desde backend o video legacy)
             const videoContainer = document.getElementById('courseHero');
-            if (ep.videoUrl) {
+            const epId = ep._id || ep.id;
+            if (ep.hasBunnyVideo && epId) {
+                videoContainer.innerHTML = `<div style="padding:3rem;text-align:center;color:rgba(255,255,255,0.6);">Cargando reproductor seguro...</div>`;
+                try {
+                    const token = localStorage.getItem('authToken');
+                    const res = await fetch(apiUrl('/api/episodes/' + epId + '/play'), {
+                        headers: token ? { 'Authorization': 'Bearer ' + token } : {}
+                    });
+                    const data = await res.json();
+                    if (!res.ok || !data.success) {
+                        const msg = data.message || 'No tienes acceso a este episodio.';
+                        videoContainer.innerHTML = `<div style="padding:3rem;text-align:center;color:#fca5a5;">${msg}</div>`;
+                    } else {
+                        videoContainer.innerHTML = `
+                            <iframe src="${data.embedUrl}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture"></iframe>
+                        `;
+                    }
+                } catch (e) {
+                    videoContainer.innerHTML = `<div style="padding:3rem;text-align:center;color:#fca5a5;">Error de conexión al cargar el video.</div>`;
+                }
+            } else if (ep.videoUrl) {
                 let embedUrl = ep.videoUrl;
                 let videoId = '';
 
@@ -902,7 +922,7 @@
                 }
 
                 videoContainer.innerHTML = `
-                    <iframe src="${embedUrl}" allowfullscreen allow="autoplay; encrypted-media"></iframe>
+                    <iframe src="${embedUrl}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture"></iframe>
                 `;
             } else {
                 videoContainer.innerHTML = `<div style="padding:3rem;text-align:center;color:rgba(255,255,255,0.4);">Video no disponible para este episodio.</div>`;

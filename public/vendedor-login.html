@@ -730,6 +730,28 @@
                     localStorage.setItem('authToken', data.token);
                     localStorage.setItem('authUser', JSON.stringify(data.user));
                     redirectAfterLogin(data.user);
+                } else if (data.code === 'SESSION_LIMIT_REACHED' && window.SessionGuard) {
+                    window.SessionGuard.openSessionLimitModal({
+                        message: data.message,
+                        activeSessions: data.activeSessions,
+                        sessionLimitToken: data.sessionLimitToken,
+                        onSuccess: (resolved) => {
+                            const role = normalizeRole(resolved.user.role);
+                            if (role !== LOGIN_ROLE) {
+                                showWrongRole(role);
+                                btn.disabled = false;
+                                btn.innerHTML = 'Iniciar Sesión';
+                                return;
+                            }
+                            localStorage.setItem('authToken', resolved.token);
+                            localStorage.setItem('authUser', JSON.stringify(resolved.user));
+                            redirectAfterLogin(resolved.user);
+                        },
+                        onCancel: () => {
+                            btn.disabled = false;
+                            btn.innerHTML = 'Iniciar Sesión';
+                        }
+                    });
                 } else {
                     showAlert(data.message || 'Credenciales incorrectas');
                     btn.disabled = false;
@@ -742,6 +764,7 @@
             }
         });
     </script>
+    <script src="/session-guard.js"></script>
 </body>
 
 </html>

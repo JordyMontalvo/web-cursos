@@ -2454,13 +2454,7 @@
             updateCheckoutAuthState();
             document.getElementById('confirmModal').classList.add('open');
 
-            // Verificar AdBlock
-            setTimeout(() => {
-                if (!window.KR) {
-                    const ad = document.getElementById('adblockWarning');
-                    if (ad) ad.style.display = 'block';
-                }
-            }, 1000);
+            // En Stripe Checkout no se requiere el SDK KR de Izipay
         }
 
         function resetCheckout() {
@@ -2569,9 +2563,9 @@
 
             const curToken = localStorage.getItem('authToken');
 
-            // 1. Si ya está autenticado: proceder directo a pasarela
+            // 1. Si ya está autenticado: proceder directo a Stripe
             if (curToken) {
-                return startIzipayCheckout();
+                return startStripeCheckout();
             }
 
             // 2. Si seleccionó la pestaña de iniciar sesión
@@ -2610,9 +2604,9 @@
                     localStorage.setItem('authUser', JSON.stringify(data.user));
                     renderHeader();
                     updateCheckoutAuthState();
-                    showToast('success', '👋', `¡Bienvenido/a ${data.user.name}!`, 'Generando orden de pago...');
+                    showToast('success', '👋', `¡Bienvenido/a ${data.user.name}!`, 'Redirigiendo a pago seguro...');
 
-                    await startIzipayCheckout();
+                    await startStripeCheckout();
                 } catch (err) {
                     if (alertEl) {
                         alertEl.textContent = err.message || 'Error al iniciar sesión';
@@ -2706,8 +2700,8 @@
 
                 showToast('success', '🎉', '¡Cuenta creada con éxito!', 'Conectando con la pasarela de pago seguro...');
 
-                // Iniciar pasarela de Izipay inmediatamente
-                await startIzipayCheckout();
+                // Iniciar checkout de Stripe inmediatamente
+                await startStripeCheckout();
 
             } catch (err) {
                 if (alertEl) {
@@ -3153,10 +3147,67 @@
             stopIzipayToolbarGuards();
         }
 
+        async function startStripeCheckout() {
+            const btn = document.getElementById('btnConfirm');
+            const btnText = document.getElementById('confirmBtnText');
+            const btnSpin = document.getElementById('confirmBtnSpinner');
+            const curToken = localStorage.getItem('authToken');
+            if (!curToken) return;
+
+            btn.disabled = true;
+            btnText.style.display = 'none';
+            btnSpin.style.display = 'inline-block';
+
+            try {
+                await configReady;
+                const res = await fetch(apiUrl('/api/stripe/create-checkout-session'), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${curToken}` },
+                    body: JSON.stringify({ membershipId: selectedPlanId, couponCode: appliedCouponCode || '' })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success || !data.url) {
+                    throw new Error(data.message || 'No se pudo iniciar la sesión de pago con Stripe.');
+                }
+                showToast('success', '🔐', 'Redirigiendo a Stripe...', 'Completa tu suscripción de forma segura');
+                window.location.href = data.url;
+            } catch (err) {
+                showToast('error', '❌', 'Error al iniciar el pago', err.message);
+                btn.disabled = false;
+                btnText.style.display = 'inline';
+                btnSpin.style.display = 'none';
+            }
+        }
+
+        // Retorno de Stripe Checkout (?stripe=success&session_id=...)
+        (async function handleStripeReturn() {
+            const qs = new URLSearchParams(window.location.search);
+            const state = qs.get('stripe');
+            if (state === 'cancel') {
+                setTimeout(() => showToast('info', 'ℹ️', 'Pago cancelado', 'No se realizó ningún cargo.'), 400);
+                return;
+            }
+            if (state !== 'success') return;
+            const sessionId = qs.get('session_id');
+            const t = localStorage.getItem('authToken');
+            if (!sessionId || !t) return;
+            try {
+                await configReady;
+                const r = await fetch(apiUrl('/api/stripe/session-status?session_id=' + encodeURIComponent(sessionId)), {
+                    headers: { 'Authorization': `Bearer ${t}` }
+                });
+                const j = await r.json();
+                if (j && j.success && j.user) {
+                    localStorage.setItem('authUser', JSON.stringify(j.user));
+                    renderHeader();
+                    showToast('success', '🎉', '¡Suscripción confirmada!', 'Tu acceso a los cursos está listo.');
+                }
+            } catch (e) { /* ignore */ }
+        })();
+
         // ── Init ─────────────────────────────────────────────────────────
         renderHeader();
         loadPlans();
-        initIzipay();
         // (Código de integración movido arriba - patrón oficial)
 
         // loadSettings() is called inside script.js on DOMContentLoaded

@@ -1,1045 +1,119 @@
-require('dotenv').config(); // Carga variables de entorno desde .env (solo entorno local)
+require('dotenv').config();
 const express = require('express');
-const bodyParser = require('body-parser');
 const cors = require('cors');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const mongoose = require('mongoose');
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const nodemailer = require('nodemailer');
+const { z } = require('zod');
 
-const Course = require('./models/Course');
-const User = require('./models/User');
-const Membership = require('./models/Membership');
-const Coupon = require('./models/Coupon');
-const CouponRedemption = require('./models/CouponRedemption');
-const Banner = require('./models/Banner');
-const Settings = require('./models/Settings');
-const Category = require('./models/Category');
-const LandingConfig = require('./models/LandingConfig');
-const LegalDocument = require('./models/LegalDocument');
-const TaxProfile = require('./models/TaxProfile');
-const { getTaxStatus, submitTaxProfile, getTaxConstancy, clientIp } = require('./lib/taxProfiles');
-const { getLegalDocument, listLegalDocuments, saveLegalDocument } = require('./lib/legalDocs');
+const { prisma } = require('./lib/prisma');
+const logger = require('./lib/logger');
 const {
+    userHasActiveMembership,
+    serializeUser,
+    serializeMembership,
+    serializeCourse,
+    serializeCategory,
+    serializeBanner,
+    serializeCoupon,
+    serializeSettings,
+    serializeLandingConfig,
+    serializeTransaction,
+    resolveBannerMedia,
+    resolveSettingsMedia,
+    resolveCourseMedia
+} = require('./lib/serializers');
+const {
+    isR2Configured,
+    normalizeStoredImageRef,
+    getPresignedReadUrl,
+    uploadBufferToR2,
+    listObjectsInR2
+} = require('./lib/r2');
+const {
+    MAX_CONCURRENT_SESSIONS,
+    extractClientIp,
+    attemptCreateSession,
+    revokeAndCreateSession,
+    verifyActiveSession,
+    listActiveSessions,
+    revokeSessionById,
+    revokeSessionByJti,
+    revokeAllSessions
+} = require('./lib/sessions');
+const {
+    getBunnyConfig,
+    extractBunnyVideoInfo,
+    generateSignedEmbedUrl
+} = require('./lib/bunny');
+const mailer = require('./lib/mailer');
+const stripeLib = require('./lib/stripe');
+const {
+    DIRECTOR_CONTRACT_VERSION,
+    DOCUMENT_TYPES,
+    hasPermission,
     resolveRelation,
     companyRelation,
+    generateUniqueCode,
     registerDirector,
     getDirectorTeam,
     getDirectorDirectors,
     getSellerClients,
     getTeamMonthlySales,
-    hasPermission,
+    getAccountSales,
     getOwnClients,
-    getPersonalMonthlySales,
-    getAccountSales
+    getPersonalMonthlySales
 } = require('./lib/salesAccounts');
-
+const { getLegalDocument, listLegalDocuments, saveLegalDocument } = require('./lib/legalDocs');
+const { getTaxStatus, submitTaxProfile, getTaxConstancy, clientIp: taxClientIp } = require('./lib/taxProfiles');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-if (!process.env.JWT_SECRET) {
-    console.error('❌ FATAL: JWT_SECRET no está configurado. Define JWT_SECRET en las variables de entorno antes de iniciar el servidor.');
-    process.exit(1);
-}
 const JWT_SECRET = process.env.JWT_SECRET;
-
-function isEmailEnabled() {
-    return (process.env.ENABLE_EMAIL || '').toLowerCase() === 'true';
+if (!JWT_SECRET) {
+    throw new Error('JWT_SECRET no está definido en variables de entorno');
 }
+const APP_URL = (process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
 
-function getMailTransporter() {
-    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-    const port = Number(process.env.SMTP_PORT || 465);
-    const secure = (process.env.SMTP_SECURE || '').toLowerCase() === 'false' ? false : port === 465;
-    const user = (process.env.SMTP_USER || '').trim();
-    // Google "App Password" suele verse con espacios (xxxx xxxx xxxx xxxx). Gmail espera sin espacios.
-    const pass = (process.env.SMTP_PASS || '').replace(/\s+/g, '');
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (v) => UUID_RE.test(String(v || ''));
 
-    if (!user || !pass) return null;
+// Cabeceras de seguridad básicas
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+});
 
-    return nodemailer.createTransport({
-        host,
-        port,
-        secure,
-        auth: { user, pass }
-    });
-}
-
-async function sendWelcomeEmail({ to, name }) {
-    if (!isEmailEnabled()) return { sent: false, skipped: true, reason: 'ENABLE_EMAIL=false' };
-
-    const transporter = getMailTransporter();
-    if (!transporter) return { sent: false, skipped: true, reason: 'SMTP_USER/SMTP_PASS faltan' };
-
-    const from = process.env.EMAIL_FROM || process.env.SMTP_USER;
-    const appName = process.env.APP_NAME || 'IATIBET';
-
-    const safeName = (name || '').trim() || 'hola';
-    const subject = `Bienvenido/a a ${appName}`;
-    const text =
-        `Hola ${safeName},\n\n` +
-        `Tu cuenta en ${appName} fue creada correctamente.\n\n` +
-        `Si no fuiste tú, por favor responde este correo para que podamos ayudarte.\n\n` +
-        `Saludos,\n${appName}`;
-
-    await transporter.sendMail({
-        from,
-        to,
-        subject,
-        text
-    });
-
-    return { sent: true };
-}
-
-// Middleware
 app.use(cors());
-app.use(bodyParser.json({ limit: '50mb' }));
-app.use(bodyParser.urlencoded({ limit: '50mb', extended: true }));
 
-// Conexión a MongoDB
-const USE_LOCAL_DB = process.env.USE_LOCAL_DB === 'true';
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/cursos_db';
-
-// Middleware de autenticación JWT
-function authMiddleware(req, res, next) {
-    const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
-    if (!token) return res.status(401).json({ success: false, message: 'Token requerido' });
-
+// ── CRÍTICO: Webhook de Stripe debe recibir raw body ANTES de express.json() ──
+app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
+    const signature = req.headers['stripe-signature'];
+    if (!signature) {
+        return res.status(400).json({ success: false, message: 'Falta cabecera stripe-signature' });
+    }
     try {
-        const decoded = jwt.verify(token, JWT_SECRET);
-        req.user = decoded;
-        next();
+        const result = await stripeLib.handleStripeWebhook(req.body, signature);
+        return res.json({ success: true, ...result });
     } catch (err) {
-        return res.status(401).json({ success: false, message: 'Token inválido o expirado' });
-    }
-}
-
-// Middleware de admin
-function adminMiddleware(req, res, next) {
-    if (req.user.role !== 'admin') {
-        return res.status(403).json({ success: false, message: 'Acceso denegado. Se requiere rol de administrador.' });
-    }
-    next();
-}
-
-// Middleware de vendedor
-function sellerMiddleware(req, res, next) {
-    if (!hasPermission(req.user.role, 'sales.panel')) {
-        return res.status(403).json({ success: false, message: 'Acceso denegado. Se requiere rol de vendedor.' });
-    }
-    next();
-}
-
-// Middleware de director de ventas
-function directorMiddleware(req, res, next) {
-    if (!hasPermission(req.user.role, 'team.view')) {
-        return res.status(403).json({ success: false, message: 'Acceso denegado. Se requiere rol de director de ventas.' });
-    }
-    next();
-}
-
-// Función para sembrar la base de datos
-async function seedDatabase() {
-    try {
-        const count = await Course.countDocuments();
-        if (count === 0) {
-            console.log('🌱 Base de datos vacía. Sembrando datos iniciales...');
-            const initialCourse = new Course({
-                name: 'Inteligencia Artificial IA',
-                category: 'FINANZA',
-                thumbnail: '/images/default-course.jpg',
-                description: 'Aprende los fundamentos de la Inteligencia Artificial',
-                featured: true,
-                chapters: [{
-                    title: 'Introducción a la IA',
-                    description: 'Conceptos básicos',
-                    order: 1,
-                    episodes: [{
-                        title: '¿Qué es la IA?',
-                        videoUrl: 'https://www.youtube.com/embed/dQw4w9WgXcQ',
-                        duration: '10:00',
-                        order: 1
-                    }]
-                }]
-            });
-            await initialCourse.save();
-            console.log('✅ Datos iniciales creados correctamente.');
-        }
-
-        // Crear admin inicial SOLO si no existe
-        // La contraseña se lee desde ADMIN_INIT_PASSWORD en las variables de entorno.
-        // Si el admin ya existe NO se toca (preserva cambios hechos desde el panel).
-        const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@iatibet.com';
-        const existingAdmin = await User.findOne({ email: ADMIN_EMAIL });
-        if (!existingAdmin) {
-            const ADMIN_INIT_PASSWORD = process.env.ADMIN_INIT_PASSWORD;
-            if (!ADMIN_INIT_PASSWORD) {
-                console.warn('⚠️  ADMIN_INIT_PASSWORD no configurado — se omite creación del admin inicial.');
-            } else {
-                // Texto plano: el hook pre('save') de User la cifra
-                await User.create({
-                    name: 'Administrador',
-                    email: ADMIN_EMAIL,
-                    password: ADMIN_INIT_PASSWORD,
-                    role: 'admin',
-                    registeredRole: 'admin'
-                });
-                console.log(`👤 Admin inicial creado: ${ADMIN_EMAIL}`);
-            }
-        } else {
-            console.log(`👤 Admin encontrado: ${ADMIN_EMAIL}`);
-        }
-
-        // Crear membresías si no existen o asegurar los 3 planes fijos
-        const membCount = await Membership.countDocuments();
-        if (membCount === 0) {
-            const defaultMemberships = [
-                {
-                    name: 'Mensual',
-                    planType: 'mensual',
-                    description: 'Acceso completo a todos los cursos por 1 mes',
-                    price: 10,
-                    currency: 'USD',
-                    durationDays: 30,
-                    color: '#7C3AED',
-                    buttonColor: '#7C3AED',
-                    icon: '🚀',
-                    features: ['Acceso a todos los cursos', 'Soporte por email', 'Certificados de finalización'],
-                    order: 1,
-                    isActive: true
-                },
-                {
-                    name: 'Anual',
-                    planType: 'anual',
-                    description: 'Acceso por un año completo con mayor ahorro',
-                    price: 100,
-                    currency: 'USD',
-                    durationDays: 365,
-                    badge: 'Más Popular',
-                    color: '#7C3AED',
-                    buttonColor: '#7C3AED',
-                    icon: '🚀',
-                    features: ['Todo lo del plan Mensual', 'Acceso prioritario a nuevos cursos', 'Comunidad exclusiva VIP', 'Mentoría mensual en vivo'],
-                    order: 2,
-                    isActive: true
-                },
-                {
-                    name: 'TriAnual',
-                    planType: 'trianual',
-                    description: 'Máximo valor y ahorro con acceso por 3 años',
-                    price: 179.99,
-                    currency: 'USD',
-                    durationDays: 1095,
-                    badge: 'Mejor Valor',
-                    color: '#7C3AED',
-                    buttonColor: '#7C3AED',
-                    icon: '🚀',
-                    features: ['Todo lo del plan Anual', 'Ahorra al máximo a largo plazo', 'Descargable para ver offline', 'Acceso a materiales extra exclusivos'],
-                    order: 3,
-                    isActive: true
-                }
-            ];
-            await Membership.insertMany(defaultMemberships);
-            console.log('💎 3 Planes fijos creados (Mensual, Anual y TriAnual).');
-        }
-
-        // Crear banners de ejemplo si no existen
-        const bannerCount = await Banner.countDocuments();
-        if (bannerCount === 0) {
-            const defaultBanners = [
-                {
-                    title: 'IATIBET ZUREON',
-                    subtitle: 'Transforma tu mente, finanzas y espíritu',
-                    imageUrl: '/images/banner1.jpg',
-                    linkUrl: '/',
-                    order: 1,
-                    isActive: true
-                },
-                {
-                    title: 'Cursos Online Premium',
-                    subtitle: 'Aprende con los mejores expertos del mundo',
-                    imageUrl: '/images/banner2.jpg',
-                    linkUrl: '/',
-                    order: 2,
-                    isActive: true
-                },
-                {
-                    title: 'Únete a nuestra comunidad',
-                    subtitle: 'Miles de estudiantes ya están transformando su vida',
-                    imageUrl: '/images/banner3.jpg',
-                    linkUrl: '/membresia',
-                    order: 3,
-                    isActive: true
-                }
-            ];
-            await Banner.insertMany(defaultBanners);
-            console.log('🖼️  Banners de ejemplo creados.');
-        }
-
-        // Crear configuración inicial si no existe
-        const settingsCount = await Settings.countDocuments();
-        if (settingsCount === 0) {
-            const defaultSettings = new Settings({
-                presentationVideoUrl: '',
-                presentationVideoTitle: '',
-                companyName: 'IATIBET ZUREON',
-                logoUrl: ''
-            });
-            await defaultSettings.save();
-            console.log('⚙️  Configuración inicial creada.');
-        }
-
-        // Crear categorías iniciales si no existen
-        const categoryCount = await Category.countDocuments();
-        if (categoryCount === 0) {
-            const initialCategories = [
-                { name: 'FINANZA' },
-                { name: 'DESARROLLO' },
-                { name: 'MARKETING' },
-                { name: 'DISEÑO' },
-                { name: 'NEGOCIOS' },
-                { name: 'PERSONAL' }
-            ];
-            await Category.insertMany(initialCategories);
-            console.log('📋 Categorías iniciales creadas.');
-        }
-
-        // Crear LandingConfig inicial si no existe
-        const landingCount = await LandingConfig.countDocuments();
-        if (landingCount === 0) {
-            const defaultLanding = new LandingConfig({
-                features: [
-                    { icon: '🎓', title: 'Cursos ilimitados', description: 'Accede a todos los cursos de la plataforma sin restricciones. Aprende a tu ritmo.' },
-                    { icon: '📱', title: 'Aprende donde quieras', description: 'Acceso desde cualquier dispositivo. PC, tablet o celular. Siempre disponible 24/7.' },
-                    { icon: '🏆', title: 'Certificados verificados', description: 'Al completar cada curso obtienes un certificado de logro que puedes compartir en LinkedIn.' },
-                    { icon: '🔔', title: 'Notificaciones de cursos', description: 'Recibe alertas cuando se publiquen nuevos cursos según tus intereses y categorías favoritas.' },
-                    { icon: '💬', title: 'Comunidad exclusiva', description: 'Únete a nuestra comunidad privada de miembros. Resuelve dudas y conecta con otros alumnos.' },
-                    { icon: '⚡', title: 'Contenido actualizado', description: 'Los cursos se actualizan constantemente con el contenido más reciente de cada industria.' }
-                ],
-                faqs: [
-                    { question: '¿Puedo cancelar mi membresía en cualquier momento?', answer: 'Sí, puedes cancelar en cualquier momento desde tu perfil. Mantendrás el acceso hasta que venza tu periodo activo.' },
-                    { question: '¿Cómo funciona la garantía de 7 días?', answer: 'Si dentro de los primeros 7 días no estás satisfecho con tu membresía, te devolvemos el dinero sin preguntas.' },
-                    { question: '¿Cuántos dispositivos puedo usar simultáneamente?', answer: 'Puedes usar tu membresía en hasta 3 dispositivos al mismo tiempo.' },
-                    { question: '¿Hay algún costo adicional por cursos nuevos?', answer: 'No. Tu membresía incluye acceso a todos los cursos presentes y futuros.' },
-                    { question: '¿Cómo puedo pagar mi membresía?', answer: 'Aceptamos Yape, Plin, transferencia bancaria y tarjetas de crédito/débito.' }
-                ]
-            });
-            await defaultLanding.save();
-            console.log('📄 LandingConfig inicial creada.');
-        }
-
-    } catch (error) {
-        console.error('❌ Error sembrando base de datos:', error);
-    }
-}
-
-mongoose.connect(MONGODB_URI)
-    .then(async () => {
-        console.log(`✅ Conectado a MongoDB: ${USE_LOCAL_DB ? 'LOCAL 🏠' : 'REMOTA ☁️'}`);
-        await seedDatabase();
-    })
-    .catch(err => console.error('❌ Error conectando a MongoDB:', err));
-
-// Configuración pública que pide public/config.js (en Vercel la sirve api/general.js)
-app.get('/api/config', (req, res) => {
-    res.json({ apiUrl: process.env.BACKEND_URL || '' });
-});
-
-// Servir archivos estáticos
-app.use(express.static('public'));
-app.use('/uploads', express.static('uploads'));
-
-// Configurar multer
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        const uploadDir = './uploads';
-        if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
-        cb(null, uploadDir);
-    },
-    filename: (req, file, cb) => {
-        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-        cb(null, uniqueSuffix + path.extname(file.originalname));
-    }
-});
-const upload = multer({
-    storage,
-    limits: { fileSize: 5 * 1024 * 1024 },
-    fileFilter: (req, file, cb) => {
-        const allowed = /jpeg|jpg|png|gif|webp/;
-        if (allowed.test(path.extname(file.originalname).toLowerCase()) && allowed.test(file.mimetype)) {
-            cb(null, true);
-        } else {
-            cb(new Error('Solo se permiten imágenes'));
-        }
+        const status = err.status || 500;
+        return res.status(status).json({ success: false, message: err.message });
     }
 });
 
-// ===================================
-// RUTAS DE AUTENTICACIÓN
-// ===================================
-
-// Registro de Director de ventas por invitación (Punto 7)
-app.post('/api/auth/register-director', async (req, res) => {
-    try {
-        const result = await registerDirector(User, req.body);
-        if (!result.user) return res.status(result.status).json(result.body);
-        const user = result.user;
-
-        sendWelcomeEmail({ to: user.email, name: user.name })
-            .catch((err) => console.error('Error enviando email de bienvenida:', err && err.message ? err.message : err));
-
-        const token = jwt.sign({ id: user._id, email: user.email, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
-        res.json({
-            success: true,
-            token,
-            sellerCode: user.sellerCode,
-            user: { id: user._id, name: user.name, lastName: user.lastName, email: user.email, role: user.role, sellerCode: user.sellerCode }
-        });
-    } catch (error) {
-        console.error('[RegisterDirector] Error:', error);
-        res.status(500).json({ success: false, message: 'Error al registrar director de ventas', error: error.message });
-    }
-});
-
-// Registro de Vendedor por Invitación (Punto 3)
-app.post('/api/auth/register-vendedor', async (req, res) => {
-    try {
-        const { name, lastName, email, password, country, phone, address, documentType, documentNumber, ref, termsAccepted, termsVersion } = req.body;
-
-        if (!name || !lastName || !email || !password || !country || !phone || !address || !documentType || !documentNumber) {
-            return res.status(400).json({ success: false, message: 'Todos los campos personales y de contacto son requeridos.' });
-        }
-        if (password.length < 6) {
-            return res.status(400).json({ success: false, message: 'La contraseña debe tener al menos 6 caracteres.' });
-        }
-        if (!termsAccepted) {
-            return res.status(400).json({ success: false, message: 'Debes leer y aceptar los Términos y Condiciones para registrarte.' });
-        }
-
-        const existingUser = await User.findOne({ email: email.toLowerCase() });
-        if (existingUser) {
-            return res.status(409).json({ success: false, message: 'Este correo electrónico ya está registrado.' });
-        }
-
-        // Quién lo invitó: solo la empresa o un director (un vendedor no invita vendedores)
-        const relation = await resolveRelation(User, ref, 'vendedor');
-        if (relation.error) {
-            return res.status(403).json({ success: false, message: relation.error });
-        }
-        const referredById = relation.referredBy;
-
-        // Generar código único automático sin nombres ni documento (ej. TB7K92Q4)
-        const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-        let sellerCode = '';
-        let codeExists = true;
-        let attempts = 0;
-        while (codeExists && attempts < 20) {
-            attempts++;
-            let rand = '';
-            for (let i = 0; i < 6; i++) {
-                rand += chars.charAt(Math.floor(Math.random() * chars.length));
-            }
-            sellerCode = `TB${rand}`;
-            codeExists = await User.findOne({ sellerCode });
-        }
-
-        const user = new User({
-            name: name.trim(),
-            lastName: lastName.trim(),
-            email: email.toLowerCase().trim(),
-            password,
-            country: country.trim(),
-            phone: phone.trim(),
-            address: address.trim(),
-            documentType: documentType.trim(),
-            documentNumber: documentNumber.trim(),
-            role: 'vendedor',
-            sellerCode,
-            referredBy: referredById,
-            registeredRole: 'vendedor',
-            invitedByRole: relation.invitedByRole,
-            teamDirectorId: relation.teamDirectorId,
-            termsAccepted: true,
-            termsAcceptedAt: new Date(),
-            termsVersion: termsVersion || '1.0',
-            sellerBalance: 0,
-            sellerCommission: 10
-        });
-
-        await user.save();
-
-        sendWelcomeEmail({ to: user.email, name: user.name })
-            .catch((err) => console.error('Error enviando email de bienvenida:', err && err.message ? err.message : err));
-
-        const token = jwt.sign(
-            { id: user._id, email: user.email, role: user.role },
-            JWT_SECRET,
-            { expiresIn: '7d' }
-        );
-
-        res.json({
-            success: true,
-            token,
-            sellerCode,
-            user: {
-                id: user._id,
-                name: user.name,
-                lastName: user.lastName,
-                email: user.email,
-                role: user.role,
-                sellerCode: user.sellerCode
-            }
-        });
-    } catch (error) {
-        console.error('[RegisterVendedor] Error:', error);
-        res.status(500).json({ success: false, message: 'Error al registrar vendedor', error: error.message });
-    }
-});
-
-// Registro
-app.post('/api/auth/register', async (req, res) => {
-    try {
-        const { name, email, password, country, phone, ref } = req.body;
-        if (!name || !email || !password) {
-            return res.status(400).json({ success: false, message: 'Todos los campos son requeridos' });
-        }
-        if (password.length < 6) {
-            return res.status(400).json({ success: false, message: 'La contraseña debe tener al menos 6 caracteres' });
-        }
-
-        const adminEmail = 'admin@iatibet.com';
-        if (email.toLowerCase() === adminEmail) {
-            return res.status(403).json({ success: false, message: 'Este correo está reservado' });
-        }
-
-        const existingUser = await User.findOne({ email: email.toLowerCase() });
-        if (existingUser) {
-            return res.status(409).json({ success: false, message: 'Este correo ya está registrado' });
-        }
-
-        // Responsable comercial: quien compartió el enlace (empresa, director o vendedor); sin enlace, la empresa
-        const relation = await resolveRelation(User, ref, 'user');
-        const referredById = relation.referredBy;
-
-        const user = new User({ 
-            name, 
-            email: email.toLowerCase(), 
-            password, 
-            country, 
-            phone,
-            referredBy: referredById,
-            registeredRole: 'user',
-            invitedByRole: relation.invitedByRole,
-            teamDirectorId: relation.teamDirectorId
-        });
-        await user.save();
-
-        // Email de bienvenida (no bloqueante)
-        sendWelcomeEmail({ to: user.email, name: user.name })
-            .catch((err) => console.error('Error enviando email de bienvenida:', err && err.message ? err.message : err));
-
-        const token = jwt.sign(
-            { id: user._id, email: user.email, role: user.role },
-            JWT_SECRET,
-            { expiresIn: '7d' }
-        );
-
-        res.setHeader('Cache-Control', 'no-store');
-        res.json({
-            success: true,
-            token,
-            user: {
-                id: user._id,
-                name: user.name,
-                email: user.email,
-                role: user.role,
-                hasMembership: false,
-                membershipPlan: null,
-                membershipExpiresAt: null
-            }
-        });
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ success: false, message: 'Error al registrar usuario', error: error.message });
-    }
-});
-
-// Login
-app.post('/api/auth/login', async (req, res) => {
-    try {
-        const { email, password } = req.body;
-        if (!email || !password) {
-            return res.status(400).json({ success: false, message: 'Email y contraseña requeridos' });
-        }
-
-        const user = await User.findOne({ email: email.toLowerCase() });
-        if (!user) {
-            return res.status(401).json({ success: false, message: 'Credenciales incorrectas' });
-        }
-
-        const isMatch = await user.comparePassword(password);
-        if (!isMatch) {
-            return res.status(401).json({ success: false, message: 'Credenciales incorrectas' });
-        }
-
-        const token = jwt.sign(
-            { id: user._id, email: user.email, role: user.role },
-            JWT_SECRET,
-            { expiresIn: '7d' }
-        );
-
-        res.setHeader('Cache-Control', 'no-store');
-        res.json({
-            success: true,
-            token,
-            user: {
-                id: user._id,
-                name: user.name,
-                email: user.email,
-                role: user.role,
-                hasMembership: user.hasMembership(),
-                membershipPlan: user.membershipPlan,
-                membershipExpiresAt: user.membershipExpiresAt
-            }
-        });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error al iniciar sesión', error: error.message });
-    }
-});
-
-// Perfil del usuario autenticado
-app.get('/api/auth/me', authMiddleware, async (req, res) => {
-    try {
-        const user = await User.findById(req.user.id).select('-password');
-        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
-        res.setHeader('Cache-Control', 'no-store');
-        res.json({
-            success: true,
-            user: {
-                ...user.toObject(),
-                id: user._id,
-                hasMembership: user.hasMembership()
-            }
-        });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
-
-// Actualizar perfil de usuario
-app.put('/api/auth/me', authMiddleware, async (req, res) => {
-    try {
-        const user = await User.findById(req.user.id);
-        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
-
-        const { name, lastName, phone, country, city, birthDate, currentPassword, newPassword } = req.body;
-
-        if (name) user.name = name;
-        if (lastName !== undefined) user.lastName = lastName;
-        if (phone !== undefined) user.phone = phone;
-        if (country !== undefined) user.country = country;
-        if (city !== undefined) user.city = city;
-        if (birthDate !== undefined) user.birthDate = birthDate;
-
-        if (currentPassword && newPassword) {
-            const ok = await user.comparePassword(currentPassword);
-            if (!ok) {
-                return res.status(400).json({ success: false, message: 'La contraseña actual es incorrecta' });
-            }
-            user.password = newPassword;
-        }
-
-        await user.save();
-        const updatedUser = user.toObject();
-        delete updatedUser.password;
-
-        res.json({
-            success: true,
-            message: 'Perfil actualizado exitosamente',
-            user: { ...updatedUser, id: user._id, hasMembership: user.hasMembership() }
-        });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
-
-// ===================================
-// RUTAS DE BANNERS Y SETTINGS (PÚBLICAS)
-// ===================================
-
-app.get('/api/settings', async (req, res) => {
-    try {
-        let settings = await Settings.findOne();
-        if (!settings) settings = await Settings.create({});
-        res.json({ success: true, settings });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
-
-// Obtener todos los banners activos
-app.get('/api/banners', async (req, res) => {
-    try {
-        const banners = await Banner.find({ isActive: true }).sort({ order: 1 });
-        res.json({ success: true, banners });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
-
-// ===================================
-// RUTAS DE BANNERS Y SETTINGS (ADMIN)
-// ===================================
-
-// GET Settings
-app.get('/api/admin/settings', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        let settings = await Settings.findOne();
-        if (!settings) settings = await Settings.create({});
-        res.json({ success: true, settings });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
-
-// PUT Settings
-app.put('/api/admin/settings', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        let settings = await Settings.findOne();
-        if (!settings) settings = new Settings();
-
-        if (req.body.presentationVideoUrl !== undefined) {
-            settings.presentationVideoUrl = req.body.presentationVideoUrl;
-        }
-        if (req.body.presentationVideoTitle !== undefined) {
-            settings.presentationVideoTitle = req.body.presentationVideoTitle;
-        }
-        if (req.body.companyName !== undefined) {
-            settings.companyName = req.body.companyName;
-        }
-        if (req.body.logoUrl !== undefined) {
-            settings.logoUrl = req.body.logoUrl;
-        }
-        if (req.body.membershipOfferBannerText !== undefined) {
-            settings.membershipOfferBannerText = req.body.membershipOfferBannerText;
-        }
-        if (req.body.membershipOfferDurationHours !== undefined) {
-            settings.membershipOfferDurationHours = Number(req.body.membershipOfferDurationHours) || 0;
-        }
-        if (req.body.membershipOfferDurationMinutes !== undefined) {
-            settings.membershipOfferDurationMinutes = Number(req.body.membershipOfferDurationMinutes) || 0;
-        }
-        // Si el admin cambia duración, fijamos un fin GLOBAL desde "ahora" para todos
-        if (req.body.membershipOfferDurationHours !== undefined || req.body.membershipOfferDurationMinutes !== undefined) {
-            const h = Number(settings.membershipOfferDurationHours) || 0;
-            const m = Number(settings.membershipOfferDurationMinutes) || 0;
-            const durationMs = Math.max(0, h) * 3600000 + Math.max(0, m) * 60000;
-            settings.membershipOfferEndsAt = durationMs > 0 ? new Date(Date.now() + durationMs) : null;
-        }
-        if (req.body.membershipShowFaq !== undefined) {
-            settings.membershipShowFaq = Boolean(req.body.membershipShowFaq);
-        }
-        if (req.body.membershipOfferEndsAt !== undefined) {
-            settings.membershipOfferEndsAt = req.body.membershipOfferEndsAt
-                ? new Date(req.body.membershipOfferEndsAt)
-                : null;
-        }
-
-        settings.updatedAt = new Date();
-        await settings.save();
-
-        res.json({ success: true, settings });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error updating settings', error: error.message });
-    }
-});
-
-// Obtener todos los banners (admin)
-app.get('/api/admin/banners', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        const banners = await Banner.find().sort({ order: 1 });
-        res.json({ success: true, banners });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
-
-// Crear banner
-app.post('/api/admin/banners', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        const { title, subtitle, imageUrl, linkUrl, order, isActive } = req.body;
-        if (!imageUrl) {
-            return res.status(400).json({ success: false, message: 'La URL de imagen es requerida' });
-        }
-        const banner = new Banner({
-            title: title || '',
-            subtitle: subtitle || '',
-            imageUrl,
-            linkUrl: linkUrl || '',
-            order: Number(order) || 0,
-            isActive: isActive !== false
-        });
-        await banner.save();
-        res.json({ success: true, banner });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error creando banner', error: error.message });
-    }
-});
-
-// Actualizar banner
-app.put('/api/admin/banners/:id', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        const { title, subtitle, imageUrl, linkUrl, order, isActive } = req.body;
-        const updateData = { updatedAt: new Date() };
-        if (title !== undefined) updateData.title = title;
-        if (subtitle !== undefined) updateData.subtitle = subtitle;
-        if (imageUrl !== undefined) updateData.imageUrl = imageUrl;
-        if (linkUrl !== undefined) updateData.linkUrl = linkUrl;
-        if (order !== undefined) updateData.order = Number(order);
-        if (isActive !== undefined) updateData.isActive = isActive;
-
-        const banner = await Banner.findByIdAndUpdate(req.params.id, updateData, { new: true });
-        if (!banner) return res.status(404).json({ success: false, message: 'Banner no encontrado' });
-        res.json({ success: true, banner });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error actualizando banner', error: error.message });
-    }
-});
-
-// Eliminar banner
-app.delete('/api/admin/banners/:id', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        const banner = await Banner.findByIdAndDelete(req.params.id);
-        if (!banner) return res.status(404).json({ success: false, message: 'Banner no encontrado' });
-        res.json({ success: true, message: 'Banner eliminado' });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error eliminando banner', error: error.message });
-    }
-});
-
-// ===================================
-// RUTAS DE LANDING CONFIG (PÚBLICAS)
-// ===================================
-
-app.get('/api/landing-config', async (req, res) => {
-    try {
-        let config = await LandingConfig.findOne();
-        if (!config) config = await LandingConfig.create({});
-        res.json({ success: true, config });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
-
-// ===================================
-// RUTAS DE LANDING CONFIG (ADMIN)
-// ===================================
-
-app.put('/api/admin/landing-config', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        const {
-            heroTitle, heroSubtitle, heroTrustItems,
-            featuresTitle, featuresSubtitle, features,
-            faqTitle, faqSubtitle, faqs,
-            guaranteeTitle, guaranteeDescription, guaranteeIcon
-        } = req.body;
-
-        const updated = await LandingConfig.findOneAndUpdate(
-            {},
-            {
-                $set: {
-                    heroTitle: heroTitle || '',
-                    heroSubtitle: heroSubtitle || '',
-                    heroTrustItems: Array.isArray(heroTrustItems) ? heroTrustItems : [],
-                    featuresTitle: featuresTitle || '',
-                    featuresSubtitle: featuresSubtitle || '',
-                    features: Array.isArray(features) ? features : [],
-                    faqTitle: faqTitle || '',
-                    faqSubtitle: faqSubtitle || '',
-                    faqs: Array.isArray(faqs) ? faqs : [],
-                    guaranteeTitle: guaranteeTitle || '',
-                    guaranteeDescription: guaranteeDescription || '',
-                    guaranteeIcon: guaranteeIcon || '🛡️',
-                    updatedAt: new Date()
-                }
-            },
-            { upsert: true, new: true }
-        );
-
-        res.json({ success: true, config: updated, message: 'Configuración guardada' });
-    } catch (error) {
-        console.error('Save Landing Config Error:', error);
-        res.status(500).json({ success: false, message: 'Error interno del servidor', error: error.message });
-    }
-});
-
-// ===================================
-// DOCUMENTOS LEGALES
-// ===================================
-function sendLegal(handler) {
-    return async (req, res) => {
-        try {
-            const { status, body } = await handler(req);
-            res.setHeader('Cache-Control', 'no-store');
-            res.status(status).json(body);
-        } catch (error) {
-            console.error('[Legal] Error:', error);
-            res.status(500).json({ success: false, message: 'Error con el documento legal' });
-        }
-    };
-}
-
-app.get('/api/legal/:key', sendLegal(req => getLegalDocument(LegalDocument, req.params.key)));
-app.get('/api/admin/legal', authMiddleware, adminMiddleware,
-    sendLegal(() => listLegalDocuments(LegalDocument)));
-app.put('/api/admin/legal/:key', authMiddleware, adminMiddleware,
-    sendLegal(req => saveLegalDocument(LegalDocument, req.params.key, req.body.content)));
-
-// ===================================
-// RUTAS DE MEMBRESÍAS (PÚBLICAS)
-// ===================================
-
-// Obtener todos los planes activos
-app.get('/api/memberships', async (req, res) => {
-    try {
-        const memberships = await Membership.find({ isActive: true }).sort({ order: 1, price: 1 });
-        res.json({ success: true, memberships });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
-
-// Suscribirse a un plan (usuario autenticado)
-app.post('/api/memberships/subscribe', authMiddleware, async (req, res) => {
-    try {
-        const { membershipId } = req.body;
-        const membership = await Membership.findById(membershipId);
-        if (!membership || !membership.isActive) {
-            return res.status(404).json({ success: false, message: 'Plan de membresía no encontrado' });
-        }
-        // Punto 10: el acceso a un plan de pago solo se habilita al confirmarse el pago (webhook/retorno de Izipay)
-        if (Number(membership.price) > 0) {
-            return res.status(402).json({ success: false, message: 'Este plan requiere un pago confirmado. Completa la compra desde el checkout.' });
-        }
-
-        // Calcular duración
-        let expiresAt = null;
-        if (membership.durationDays > 0) {
-            expiresAt = new Date();
-            expiresAt.setDate(expiresAt.getDate() + membership.durationDays);
-        } else {
-            // De por vida: 100 años
-            expiresAt = new Date();
-            expiresAt.setFullYear(expiresAt.getFullYear() + 100);
-        }
-
-        const user = await User.findByIdAndUpdate(
-            req.user.id,
-            {
-                activeMembership: membership._id,
-                membershipPlan: membership.name,
-                membershipExpiresAt: expiresAt,
-                updatedAt: new Date()
-            },
-            { new: true }
-        );
-
-        res.json({
-            success: true,
-            message: '¡Membresía activada exitosamente!',
-            user: {
-                id: user._id,
-                name: user.name,
-                email: user.email,
-                role: user.role,
-                hasMembership: user.hasMembership(),
-                membershipPlan: user.membershipPlan,
-                membershipExpiresAt: user.membershipExpiresAt
-            }
-        });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error al activar membresía', error: error.message });
-    }
-});
-
-// ===================================
-// RUTAS DE MEMBRESÍAS (ADMIN)
-// ===================================
-
-// Obtener todos los planes (admin)
-app.get('/api/admin/memberships', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        const orderMap = { mensual: 1, anual: 2, trianual: 3 };
-        const memberships = await Membership.find().sort({ order: 1, price: 1 });
-        memberships.sort((a, b) => (orderMap[a.planType] || a.order || 99) - (orderMap[b.planType] || b.order || 99));
-        res.json({ success: true, memberships });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
-
-// Crear plan (deshabilitado: solo existen 3 planes fijos)
-app.post('/api/admin/memberships', authMiddleware, adminMiddleware, async (req, res) => {
-    return res.status(403).json({
-        success: false,
-        message: 'No está permitido crear planes adicionales. Solo existen los 3 planes fijos (Mensual, Anual y TriAnual).'
-    });
-});
-
-// Actualizar plan
-app.put('/api/admin/memberships/:id', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        const { name, description, price, currency, badge, icon, color, buttonColor, features, isActive, order, sellerCommission } = req.body;
-        const id = req.params.id;
-        const updateData = { updatedAt: Date.now() };
-
-        console.log(`[AdminServer] PUT /api/admin/memberships/${id} | Payload:`, JSON.stringify(req.body));
-
-        if (name !== undefined) updateData.name = name;
-        if (description !== undefined) updateData.description = description;
-        if (price !== undefined) updateData.price = Number(price);
-        if (currency !== undefined) updateData.currency = currency;
-        // durationDays y planType son fijos según reglas de negocio
-        if (badge !== undefined) updateData.badge = badge;
-        if (icon !== undefined) updateData.icon = icon;
-        if (color !== undefined) updateData.color = color;
-        if (buttonColor !== undefined) updateData.buttonColor = buttonColor;
-        if (features !== undefined) updateData.features = Array.isArray(features) ? features : [];
-        if (isActive !== undefined) updateData.isActive = isActive;
-        if (order !== undefined) updateData.order = Number(order);
-        if (sellerCommission !== undefined) updateData.sellerCommission = Number(sellerCommission);
-
-        const membership = await Membership.findByIdAndUpdate(id, updateData, { new: true });
-        if (!membership) {
-            console.error(`[AdminServer] Membership not found: ${id}`);
-            return res.status(404).json({ success: false, message: 'Plan no encontrado' });
-        }
-
-        console.log(`[AdminServer] Updated Membership: ${membership.name} (${membership.currency} ${membership.price})`);
-        res.json({ success: true, membership });
-    } catch (error) {
-        console.error('[AdminServer] Error updating plan:', error);
-        res.status(500).json({ success: false, message: 'Error actualizando plan', error: error.message });
-    }
-});
-
-// Eliminar plan (deshabilitado: planes fijos no se eliminan)
-app.delete('/api/admin/memberships/:id', authMiddleware, adminMiddleware, async (req, res) => {
-    return res.status(403).json({
-        success: false,
-        message: 'No está permitido eliminar los planes fijos (Mensual, Anual y TriAnual).'
-    });
-});
-
-// ===================================
-// CUPONES (ADMIN + VALIDACIÓN)
-// ===================================
+app.use(express.json({ limit: '5mb' }));
+app.use(express.urlencoded({ extended: true }));
+app.use(express.static(path.join(__dirname, 'public')));
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+
+// ── Helpers de cupones ─────────────────────────────────────────
 function normalizeCouponCode(code) {
-    return (code || '').toString().trim().toUpperCase().replace(/\s+/g, '');
+    return String(code || '').trim().toUpperCase().replace(/\s+/g, '');
 }
 function couponNowInRange(startsAt, endsAt) {
     const now = Date.now();
@@ -1048,624 +122,1437 @@ function couponNowInRange(startsAt, endsAt) {
     return true;
 }
 function computeCouponDiscount({ membershipPrice, membershipCurrency, coupon }) {
-    const original = Number(membershipPrice) || 0;
-    if (original <= 0) return { original, discount: 0, final: original };
-    let discount = 0;
+    const price = Number(membershipPrice || 0);
+    if (!coupon || price <= 0) return { original: price, discount: 0, final: price };
     if (coupon.type === 'percent') {
-        const pct = Math.max(0, Math.min(100, Number(coupon.value) || 0));
-        discount = (original * pct) / 100;
-    } else {
-        if ((coupon.currency || 'PEN') !== membershipCurrency) return null;
-        discount = Number(coupon.value) || 0;
+        const pct = Math.max(0, Math.min(100, Number(coupon.value || 0)));
+        const discount = Math.min(price, (price * pct) / 100);
+        return { original: price, discount, final: Math.max(0, price - discount) };
     }
-    discount = Math.min(original, Math.max(0, discount));
-    const final = Math.max(0, original - discount);
-    return { original, discount, final };
+    if (coupon.currency && coupon.currency !== membershipCurrency) return null;
+    const discount = Math.min(price, Math.max(0, Number(coupon.value || 0)));
+    return { original: price, discount, final: Math.max(0, price - discount) };
+}
+const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+async function issuePasswordToken(userId, ttlMs) {
+    const token = crypto.randomBytes(32).toString('hex');
+    const expires = new Date(Date.now() + ttlMs);
+    await prisma.user.update({
+        where: { id: userId },
+        data: { resetPasswordToken: token, resetPasswordExpires: expires }
+    });
+    return token;
 }
 
-// Listar cupones
+// ── Multer (en memoria para subir directo a Cloudflare R2, con fallback local) ──
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        const allowed = /jpeg|jpg|png|gif|webp/;
+        const ok = allowed.test(path.extname(file.originalname).toLowerCase()) && allowed.test(file.mimetype);
+        cb(ok ? null : new Error('Solo se permiten imágenes (jpeg, jpg, png, gif, webp)'), ok);
+    }
+});
+
+// ── Middlewares de autenticación y autorización ────────────────
+async function authMiddleware(req, res, next) {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({ success: false, message: 'No autorizado. Inicia sesión.' });
+    }
+    const token = authHeader.split(' ')[1];
+    try {
+        const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded.purpose) {
+            return res.status(401).json({ success: false, message: 'Token inválido.' });
+        }
+        // Verificar sesión activa en PostgreSQL (Numeral 4A: máx. 3 dispositivos)
+        if (decoded.jti) {
+            const active = await verifyActiveSession(decoded);
+            if (!active) {
+                return res.status(401).json({
+                    success: false,
+                    code: 'SESSION_REVOKED',
+                    message: 'Tu sesión fue cerrada o expiró. Inicia sesión nuevamente.'
+                });
+            }
+        }
+        req.user = decoded;
+        next();
+    } catch {
+        return res.status(401).json({ success: false, message: 'Token inválido o expirado.' });
+    }
+}
+
+function adminMiddleware(req, res, next) {
+    if (!req.user || req.user.role !== 'admin') {
+        return res.status(403).json({ success: false, message: 'Acceso denegado. Se requiere rol de administrador.' });
+    }
+    next();
+}
+
+function sellerMiddleware(req, res, next) {
+    if (!req.user || !hasPermission(req.user.role, 'sales.panel')) {
+        return res.status(403).json({ success: false, message: 'Acceso denegado. Se requiere rol de vendedor o director.' });
+    }
+    next();
+}
+
+function directorMiddleware(req, res, next) {
+    if (!req.user || !hasPermission(req.user.role, 'team.view')) {
+        return res.status(403).json({ success: false, message: 'Acceso denegado. Se requiere rol de director de ventas.' });
+    }
+    next();
+}
+
+// ── Health & Config ────────────────────────────────────────────
+app.get('/api/health', async (req, res) => {
+    try {
+        await prisma.$queryRaw`SELECT 1`;
+        return res.json({ status: 'ok', database: 'postgresql', maxConcurrentSessions: MAX_CONCURRENT_SESSIONS });
+    } catch (err) {
+        return res.status(500).json({ status: 'error', message: err.message });
+    }
+});
+
+app.get('/api/config', (req, res) => {
+    res.json({
+        apiUrl: process.env.BACKEND_URL || '',
+        stripePublishableKey: process.env.STRIPE_PUBLISHABLE_KEY || '',
+        maxConcurrentSessions: MAX_CONCURRENT_SESSIONS
+    });
+});
+
+// ── Autenticación y control de 3 sesiones simultáneas ──────────
+const loginSchema = z.object({
+    email: z.string().email('Correo electrónico inválido'),
+    password: z.string().min(1, 'Contraseña requerida')
+});
+
+const registerSchema = z.object({
+    name: z.string().min(1, 'Nombre requerido').max(120),
+    email: z.string().email('Correo electrónico inválido'),
+    password: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres'),
+    country: z.string().optional(),
+    phone: z.string().optional(),
+    ref: z.string().optional()
+});
+
+app.post('/api/auth/register-director', async (req, res) => {
+    try {
+        const result = await registerDirector(req.body);
+        if (result.status) return res.status(result.status).json(result.body);
+        const user = result.user;
+
+        const sessionResult = await attemptCreateSession(user, {
+            userAgent: req.headers['user-agent'],
+            ipAddress: extractClientIp(req)
+        });
+
+        const setupToken = await issuePasswordToken(user.id, 24 * 60 * 60 * 1000);
+        mailer.sendWelcomeEmail({
+            email: user.email,
+            name: user.name,
+            setupPasswordUrl: `${APP_URL}/reset-password.html?token=${setupToken}&mode=welcome`
+        }).catch((err) => logger.error('welcome_email_director_failed', { error: err.message }));
+
+        res.status(201).json({
+            success: true,
+            message: 'Cuenta de Director de ventas creada exitosamente.',
+            token: sessionResult.token,
+            user: {
+                ...serializeUser(user),
+                termsAcceptedAt: user.termsAcceptedAt,
+                contractVersion: user.contractVersion,
+                contractAcceptedAt: user.contractAcceptedAt
+            }
+        });
+    } catch (error) {
+        logger.error('register_director_error', { message: error.message });
+        res.status(500).json({ success: false, message: 'Error al registrar director' });
+    }
+});
+
+app.post('/api/auth/register-vendedor', async (req, res) => {
+    try {
+        const { name, lastName, email, password, country, phone, address, documentType, documentNumber, ref, termsAccepted, termsVersion } = req.body || {};
+        if (!name || !lastName || !email || !password || !country || !phone || !address || !documentType || !documentNumber) {
+            return res.status(400).json({ success: false, message: 'Todos los campos personales y de contacto son requeridos.' });
+        }
+        if (String(password).length < 6) {
+            return res.status(400).json({ success: false, message: 'La contraseña debe tener al menos 6 caracteres.' });
+        }
+        if (!/^\+\d{1,4}[\s-]?[\d\s-]{6,20}$/.test(String(phone).trim())) {
+            return res.status(400).json({ success: false, message: 'El celular debe incluir el prefijo internacional (ej. +51 987654321).' });
+        }
+        if (!DOCUMENT_TYPES.includes(documentType)) {
+            return res.status(400).json({ success: false, message: 'Tipo de documento no válido.' });
+        }
+        if (!termsAccepted) {
+            return res.status(400).json({ success: false, message: 'Debes leer y aceptar los Términos y Condiciones.' });
+        }
+
+        const normalizedEmail = String(email).toLowerCase().trim();
+        const exists = await prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } });
+        if (exists) {
+            return res.status(409).json({ success: false, message: 'Este correo electrónico ya está registrado.' });
+        }
+
+        const relation = await resolveRelation(ref, 'vendedor');
+        if (relation.error) return res.status(403).json({ success: false, message: relation.error });
+
+        const passwordHash = await bcrypt.hash(String(password), 12);
+        const sellerCode = await generateUniqueCode('TB');
+
+        const user = await prisma.user.create({
+            data: {
+                name: String(name).trim(),
+                lastName: String(lastName).trim(),
+                email: normalizedEmail,
+                passwordHash,
+                country: String(country).trim(),
+                phone: String(phone).trim(),
+                address: String(address).trim(),
+                documentType,
+                documentNumber: String(documentNumber).trim(),
+                role: 'vendedor',
+                sellerCode,
+                referredById: relation.referredById,
+                invitedByRole: relation.invitedByRole,
+                teamDirectorId: relation.teamDirectorId,
+                registeredRole: relation.registeredRole,
+                termsAccepted: true,
+                termsAcceptedAt: new Date(),
+                termsVersion: termsVersion || '1.0',
+                sellerBalance: 0,
+                sellerCommission: 10
+            }
+        });
+
+        const sessionResult = await attemptCreateSession(user, {
+            userAgent: req.headers['user-agent'],
+            ipAddress: extractClientIp(req)
+        });
+
+        const setupToken = await issuePasswordToken(user.id, 24 * 60 * 60 * 1000);
+        mailer.sendWelcomeEmail({
+            email: user.email,
+            name: user.name,
+            setupPasswordUrl: `${APP_URL}/reset-password.html?token=${setupToken}&mode=welcome`
+        }).catch((err) => logger.error('welcome_email_seller_failed', { error: err.message }));
+
+        res.status(201).json({
+            success: true,
+            message: 'Cuenta de vendedor creada exitosamente.',
+            token: sessionResult.token,
+            user: serializeUser(user)
+        });
+    } catch (error) {
+        logger.error('register_seller_error', { message: error.message });
+        res.status(500).json({ success: false, message: 'Error al registrar vendedor' });
+    }
+});
+
+app.post('/api/auth/register', async (req, res) => {
+    try {
+        const parsed = registerSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({ success: false, message: parsed.error.issues[0].message });
+        }
+        const { name, email, password, country, phone, ref } = parsed.data;
+        const normalizedEmail = email.toLowerCase().trim();
+
+        const exists = await prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } });
+        if (exists) {
+            return res.status(409).json({ success: false, message: 'Este email ya está registrado.' });
+        }
+
+        const relation = await resolveRelation(ref, 'user');
+        const passwordHash = await bcrypt.hash(password, 12);
+
+        const user = await prisma.user.create({
+            data: {
+                name: name.trim(),
+                email: normalizedEmail,
+                passwordHash,
+                country: country ? country.trim() : null,
+                phone: phone ? phone.trim() : null,
+                role: 'user',
+                referredById: relation.referredById,
+                invitedByRole: relation.invitedByRole,
+                teamDirectorId: relation.teamDirectorId,
+                registeredRole: relation.registeredRole
+            }
+        });
+
+        const sessionResult = await attemptCreateSession(user, {
+            userAgent: req.headers['user-agent'],
+            ipAddress: extractClientIp(req)
+        });
+
+        // Bienvenida segura sin enviar contraseña en texto plano
+        mailer.sendWelcomeEmail({
+            email: user.email,
+            name: user.name
+        }).catch((err) => logger.error('welcome_email_user_failed', { error: err.message }));
+
+        res.status(201).json({
+            success: true,
+            message: 'Cuenta creada exitosamente',
+            token: sessionResult.token,
+            user: serializeUser(user)
+        });
+    } catch (error) {
+        logger.error('register_error', { message: error.message });
+        res.status(500).json({ success: false, message: 'Error al registrar usuario' });
+    }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+    try {
+        const parsed = loginSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({ success: false, message: parsed.error.issues[0].message });
+        }
+        const normalizedEmail = parsed.data.email.toLowerCase().trim();
+        const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+        if (!user || !user.passwordHash) {
+            return res.status(401).json({ success: false, message: 'Email o contraseña incorrectos.' });
+        }
+
+        const isMatch = await bcrypt.compare(parsed.data.password, user.passwordHash);
+        if (!isMatch) {
+            return res.status(401).json({ success: false, message: 'Email o contraseña incorrectos.' });
+        }
+
+        const sessionResult = await attemptCreateSession(user, {
+            userAgent: req.headers['user-agent'],
+            ipAddress: extractClientIp(req)
+        });
+
+        if (sessionResult.limitReached) {
+            return res.status(409).json({
+                success: false,
+                code: 'SESSION_LIMIT_REACHED',
+                maxSessions: sessionResult.maxSessions,
+                message: `Has alcanzado el límite máximo de ${sessionResult.maxSessions} dispositivos simultáneos. Cierra una sesión activa para continuar.`,
+                sessionLimitToken: sessionResult.sessionLimitToken,
+                activeSessions: sessionResult.activeSessions
+            });
+        }
+
+        res.json({
+            success: true,
+            message: 'Inicio de sesión exitoso',
+            token: sessionResult.token,
+            session: sessionResult.session,
+            user: serializeUser(user)
+        });
+    } catch (error) {
+        logger.error('login_error', { message: error.message });
+        res.status(500).json({ success: false, message: 'Error al iniciar sesión' });
+    }
+});
+
+app.post('/api/auth/sessions/revoke-and-login', async (req, res) => {
+    try {
+        const { sessionLimitToken, sessionId } = req.body || {};
+        if (!sessionLimitToken || !sessionId || !isUuid(sessionId)) {
+            return res.status(400).json({ success: false, message: 'Datos de sesión inválidos.' });
+        }
+        const result = await revokeAndCreateSession(sessionLimitToken, sessionId, {
+            userAgent: req.headers['user-agent'],
+            ipAddress: extractClientIp(req)
+        });
+        return res.json({
+            success: true,
+            message: 'Sesión anterior cerrada e inicio de sesión exitoso.',
+            token: result.token,
+            session: result.session,
+            user: result.user
+        });
+    } catch (err) {
+        return res.status(err.status || 500).json({ success: false, message: err.message });
+    }
+});
+
+app.get('/api/auth/sessions', authMiddleware, async (req, res) => {
+    try {
+        const sessions = await listActiveSessions(req.user.id, req.user.jti);
+        res.json({ success: true, maxSessions: MAX_CONCURRENT_SESSIONS, sessions });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener sesiones activas' });
+    }
+});
+
+app.delete('/api/auth/sessions/:id', authMiddleware, async (req, res) => {
+    try {
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID de sesión inválido' });
+        const removed = await revokeSessionById(req.user.id, req.params.id);
+        if (!removed) return res.status(404).json({ success: false, message: 'Sesión no encontrada' });
+        res.json({ success: true, message: 'Sesión cerrada exitosamente.' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al cerrar sesión' });
+    }
+});
+
+app.post('/api/auth/logout', authMiddleware, async (req, res) => {
+    try {
+        await revokeSessionByJti(req.user.jti);
+        res.json({ success: true, message: 'Sesión cerrada.' });
+    } catch {
+        res.status(500).json({ success: false, message: 'Error al cerrar sesión' });
+    }
+});
+
+app.post('/api/auth/forgot-password', async (req, res) => {
+    try {
+        const email = String((req.body && req.body.email) || '').toLowerCase().trim();
+        if (!email) return res.status(400).json({ success: false, message: 'Ingresa tu correo electrónico.' });
+
+        const user = await prisma.user.findUnique({ where: { email } });
+        if (user) {
+            const token = await issuePasswordToken(user.id, 60 * 60 * 1000);
+            const resetUrl = `${APP_URL}/reset-password.html?token=${token}`;
+            await mailer.sendPasswordResetEmail({ email: user.email, name: user.name, resetUrl })
+                .catch((err) => logger.error('forgot_password_email_failed', { error: err.message }));
+        }
+        res.json({ success: true, message: 'Si el correo está registrado, recibirás un enlace para restablecer tu contraseña.' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error procesando solicitud' });
+    }
+});
+
+app.post('/api/auth/reset-password', async (req, res) => {
+    try {
+        const { token, newPassword, password } = req.body || {};
+        const nextPass = newPassword || password;
+        if (!token || !nextPass || String(nextPass).length < 6) {
+            return res.status(400).json({ success: false, message: 'Token válido y contraseña mínima de 6 caracteres requeridos.' });
+        }
+        const user = await prisma.user.findFirst({
+            where: {
+                resetPasswordToken: String(token),
+                resetPasswordExpires: { gt: new Date() }
+            }
+        });
+        if (!user) {
+            return res.status(400).json({ success: false, message: 'El enlace es inválido o ha expirado.' });
+        }
+        const passwordHash = await bcrypt.hash(String(nextPass), 12);
+        await prisma.user.update({
+            where: { id: user.id },
+            data: { passwordHash, resetPasswordToken: null, resetPasswordExpires: null }
+        });
+        await revokeAllSessions(user.id);
+        res.json({ success: true, message: 'Contraseña actualizada exitosamente. Ya puedes iniciar sesión.' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error restableciendo contraseña' });
+    }
+});
+
+app.get('/api/auth/me', authMiddleware, async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
+        res.json({ success: true, user: serializeUser(user) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener perfil' });
+    }
+});
+
+app.put('/api/auth/me', authMiddleware, async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
+
+        const { name, lastName, phone, country, city, birthDate, currentPassword, newPassword } = req.body || {};
+        const data = {};
+        if (name) data.name = String(name).trim();
+        if (lastName !== undefined) data.lastName = String(lastName).trim();
+        if (phone !== undefined) data.phone = String(phone).trim();
+        if (country !== undefined) data.country = String(country).trim();
+        if (city !== undefined) data.city = String(city).trim();
+        if (birthDate !== undefined) data.birthDate = String(birthDate).trim();
+
+        let passwordChanged = false;
+        if (currentPassword && newPassword) {
+            if (String(newPassword).length < 6) {
+                return res.status(400).json({ success: false, message: 'La nueva contraseña debe tener al menos 6 caracteres.' });
+            }
+            const ok = user.passwordHash && await bcrypt.compare(String(currentPassword), user.passwordHash);
+            if (!ok) {
+                return res.status(400).json({ success: false, message: 'La contraseña actual es incorrecta.' });
+            }
+            data.passwordHash = await bcrypt.hash(String(newPassword), 12);
+            passwordChanged = true;
+        }
+
+        const updated = await prisma.user.update({ where: { id: user.id }, data });
+        if (passwordChanged) {
+            await revokeAllSessions(user.id, req.user.jti);
+        }
+
+        res.json({ success: true, message: 'Perfil actualizado exitosamente', user: serializeUser(updated) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al actualizar perfil' });
+    }
+});
+
+app.get('/api/auth/check-access', authMiddleware, async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
+        const hasAccess = user.role === 'admin' || userHasActiveMembership(user);
+        res.json({
+            success: true,
+            hasAccess,
+            role: user.role,
+            membershipPlan: user.membershipPlan,
+            membershipExpiresAt: user.membershipExpiresAt
+        });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error verificando acceso' });
+    }
+});
+
+// ── Settings, Banners, Landing Config ──────────────────────────
+app.get('/api/settings', async (req, res) => {
+    try {
+        let settings = await prisma.settings.findFirst();
+        if (!settings) settings = await prisma.settings.create({ data: {} });
+        res.json({ success: true, settings: await resolveSettingsMedia(settings) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener configuración' });
+    }
+});
+
+app.get('/api/admin/settings', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        let settings = await prisma.settings.findFirst();
+        if (!settings) settings = await prisma.settings.create({ data: {} });
+        res.json({ success: true, settings: await resolveSettingsMedia(settings) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener configuración' });
+    }
+});
+
+app.put('/api/admin/settings', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        let settings = await prisma.settings.findFirst();
+        const b = req.body || {};
+        const data = { updatedAt: new Date() };
+        if (b.presentationVideoUrl !== undefined) data.presentationVideoUrl = String(b.presentationVideoUrl);
+        if (b.presentationVideoTitle !== undefined) data.presentationVideoTitle = String(b.presentationVideoTitle);
+        if (b.companyName !== undefined) data.companyName = String(b.companyName);
+        if (b.logoUrl !== undefined) data.logoUrl = normalizeStoredImageRef(b.logoUrl);
+        if (b.membershipOfferBannerText !== undefined) data.membershipOfferBannerText = String(b.membershipOfferBannerText);
+        if (b.membershipOfferDurationHours !== undefined) data.membershipOfferDurationHours = Math.max(0, Math.min(168, Number(b.membershipOfferDurationHours) || 0));
+        if (b.membershipOfferDurationMinutes !== undefined) data.membershipOfferDurationMinutes = Math.max(0, Math.min(59, Number(b.membershipOfferDurationMinutes) || 0));
+        if (b.membershipShowFaq !== undefined) data.membershipShowFaq = Boolean(b.membershipShowFaq);
+        if (b.membershipOfferEndsAt !== undefined) data.membershipOfferEndsAt = b.membershipOfferEndsAt ? new Date(b.membershipOfferEndsAt) : null;
+
+        settings = settings
+            ? await prisma.settings.update({ where: { id: settings.id }, data })
+            : await prisma.settings.create({ data });
+        res.json({ success: true, settings: await resolveSettingsMedia(settings) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error guardando configuración' });
+    }
+});
+
+app.get('/api/banners', async (req, res) => {
+    try {
+        const banners = await prisma.banner.findMany({ where: { isActive: true }, orderBy: { order: 'asc' } });
+        res.json({ success: true, banners: await Promise.all(banners.map(resolveBannerMedia)) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener banners' });
+    }
+});
+
+app.get('/api/admin/banners', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const banners = await prisma.banner.findMany({ orderBy: { order: 'asc' } });
+        res.json({ success: true, banners: await Promise.all(banners.map(resolveBannerMedia)) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener banners' });
+    }
+});
+
+app.post('/api/admin/banners', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const { title, subtitle, imageUrl, linkUrl, order, isActive } = req.body || {};
+        if (!imageUrl) return res.status(400).json({ success: false, message: 'imageUrl es requerido' });
+        const normalizedImageUrl = normalizeStoredImageRef(imageUrl);
+        const banner = await prisma.banner.create({
+            data: {
+                title: String(title || ''),
+                subtitle: String(subtitle || ''),
+                imageUrl: normalizedImageUrl,
+                linkUrl: String(linkUrl || ''),
+                order: Number(order || 0),
+                isActive: isActive !== undefined ? Boolean(isActive) : true
+            }
+        });
+        res.status(201).json({ success: true, banner: await resolveBannerMedia(banner) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error creando banner' });
+    }
+});
+
+app.put('/api/admin/banners/:id', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        const b = req.body || {};
+        const data = { updatedAt: new Date() };
+        if (b.title !== undefined) data.title = String(b.title);
+        if (b.subtitle !== undefined) data.subtitle = String(b.subtitle);
+        if (b.imageUrl !== undefined) data.imageUrl = normalizeStoredImageRef(b.imageUrl);
+        if (b.linkUrl !== undefined) data.linkUrl = String(b.linkUrl);
+        if (b.order !== undefined) data.order = Number(b.order || 0);
+        if (b.isActive !== undefined) data.isActive = Boolean(b.isActive);
+        const banner = await prisma.banner.update({ where: { id: req.params.id }, data });
+        res.json({ success: true, banner: await resolveBannerMedia(banner) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error actualizando banner' });
+    }
+});
+
+app.delete('/api/admin/banners/:id', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        await prisma.banner.delete({ where: { id: req.params.id } });
+        res.json({ success: true, message: 'Banner eliminado' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error eliminando banner' });
+    }
+});
+
+app.get('/api/landing-config', async (req, res) => {
+    try {
+        let config = await prisma.landingConfig.findFirst();
+        if (!config) config = await prisma.landingConfig.create({ data: {} });
+        res.json({ success: true, config: serializeLandingConfig(config) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error obteniendo landing config' });
+    }
+});
+
+app.put('/api/admin/landing-config', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        let config = await prisma.landingConfig.findFirst();
+        const b = req.body || {};
+        const data = { updatedAt: new Date() };
+        for (const key of ['heroTitle', 'heroSubtitle', 'featuresTitle', 'featuresSubtitle', 'faqTitle', 'faqSubtitle', 'guaranteeTitle', 'guaranteeDescription', 'guaranteeIcon']) {
+            if (b[key] !== undefined) data[key] = String(b[key]);
+        }
+        for (const key of ['heroTrustItems', 'features', 'faqs']) {
+            if (Array.isArray(b[key])) data[key] = b[key];
+        }
+        config = config
+            ? await prisma.landingConfig.update({ where: { id: config.id }, data })
+            : await prisma.landingConfig.create({ data });
+        res.json({ success: true, config: serializeLandingConfig(config) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error guardando landing config' });
+    }
+});
+
+// ── Documentos legales ─────────────────────────────────────────
+const sendLegal = (fn) => async (req, res) => {
+    try {
+        const result = await fn(req);
+        res.status(result.status).json(result.body);
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error', error: error.message });
+    }
+};
+app.get('/api/legal/:key', sendLegal((req) => getLegalDocument(req.params.key)));
+app.get('/api/admin/legal', authMiddleware, adminMiddleware, sendLegal(() => listLegalDocuments()));
+app.put('/api/admin/legal/:key', authMiddleware, adminMiddleware, sendLegal((req) => saveLegalDocument(req.params.key, req.body && req.body.content)));
+
+// ── Membresías y Stripe Checkout / Portal ──────────────────────
+app.get('/api/memberships', async (req, res) => {
+    try {
+        const list = await prisma.membership.findMany({ where: { isActive: true }, orderBy: [{ order: 'asc' }, { price: 'asc' }] });
+        res.json({ success: true, memberships: list.map(serializeMembership) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener membresías' });
+    }
+});
+
+app.get('/api/admin/memberships', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const list = await prisma.membership.findMany({ orderBy: [{ order: 'asc' }, { createdAt: 'desc' }] });
+        res.json({ success: true, memberships: list.map(serializeMembership) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener membresías' });
+    }
+});
+
+app.post('/api/admin/memberships', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const b = req.body || {};
+        if (!b.name || b.price === undefined) return res.status(400).json({ success: false, message: 'Nombre y precio son requeridos' });
+        const rec = await prisma.membership.create({
+            data: {
+                name: String(b.name).trim(),
+                planType: b.planType || null,
+                description: String(b.description || ''),
+                price: Number(b.price),
+                currency: String(b.currency || 'USD').toUpperCase(),
+                durationDays: Number(b.durationDays ?? 30),
+                stripePriceId: b.stripePriceId ? String(b.stripePriceId).trim() : null,
+                badge: String(b.badge || ''),
+                color: String(b.color || '#7C3AED'),
+                buttonColor: String(b.buttonColor || '#7C3AED'),
+                icon: String(b.icon || '🚀'),
+                features: Array.isArray(b.features) ? b.features.map(String) : [],
+                sellerCommission: Number(b.sellerCommission || 0),
+                isActive: b.isActive !== undefined ? Boolean(b.isActive) : true,
+                order: Number(b.order || 0)
+            }
+        });
+        res.status(201).json({ success: true, membership: serializeMembership(rec) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error creando membresía' });
+    }
+});
+
+app.put('/api/admin/memberships/:id', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        const b = req.body || {};
+        const data = { updatedAt: new Date() };
+        if (b.name !== undefined) data.name = String(b.name).trim();
+        if (b.planType !== undefined) data.planType = b.planType || null;
+        if (b.description !== undefined) data.description = String(b.description);
+        if (b.price !== undefined) data.price = Number(b.price);
+        if (b.currency !== undefined) data.currency = String(b.currency).toUpperCase();
+        if (b.durationDays !== undefined) data.durationDays = Number(b.durationDays);
+        if (b.stripePriceId !== undefined) data.stripePriceId = b.stripePriceId ? String(b.stripePriceId).trim() : null;
+        if (b.badge !== undefined) data.badge = String(b.badge);
+        if (b.color !== undefined) data.color = String(b.color);
+        if (b.buttonColor !== undefined) data.buttonColor = String(b.buttonColor);
+        if (b.icon !== undefined) data.icon = String(b.icon);
+        if (Array.isArray(b.features)) data.features = b.features.map(String);
+        if (b.sellerCommission !== undefined) data.sellerCommission = Number(b.sellerCommission);
+        if (b.isActive !== undefined) data.isActive = Boolean(b.isActive);
+        if (b.order !== undefined) data.order = Number(b.order);
+        const rec = await prisma.membership.update({ where: { id: req.params.id }, data });
+        res.json({ success: true, membership: serializeMembership(rec) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error actualizando membresía' });
+    }
+});
+
+app.delete('/api/admin/memberships/:id', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        await prisma.membership.delete({ where: { id: req.params.id } });
+        res.json({ success: true, message: 'Membresía eliminada' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error eliminando membresía' });
+    }
+});
+
+// Stripe Checkout Session (reemplaza Izipay)
+app.post('/api/stripe/create-checkout-session', authMiddleware, async (req, res) => {
+    try {
+        const { membershipId, couponCode } = req.body || {};
+        if (!membershipId || !isUuid(membershipId)) {
+            return res.status(400).json({ success: false, message: 'Plan de membresía inválido.' });
+        }
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+        const membership = await prisma.membership.findUnique({ where: { id: membershipId } });
+        if (!membership) return res.status(404).json({ success: false, message: 'Plan no encontrado.' });
+
+        const originUrl = req.headers.origin || `${req.protocol}://${req.get('host')}`;
+        const result = await stripeLib.createCheckoutSession({ user, membership, couponCode, originUrl });
+        return res.json({ success: true, ...result });
+    } catch (err) {
+        return res.status(err.status || 500).json({ success: false, message: err.message });
+    }
+});
+
+app.get('/api/stripe/session-status', authMiddleware, async (req, res) => {
+    try {
+        const sessionId = String(req.query.session_id || '').trim();
+        if (!sessionId) return res.status(400).json({ success: false, message: 'session_id requerido.' });
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+
+        let stripeStatus = 'unknown';
+        try {
+            const stripe = stripeLib.getStripeClient();
+            const cs = await stripe.checkout.sessions.retrieve(sessionId);
+            stripeStatus = cs.payment_status || cs.status;
+        } catch {
+            // Si aún no hay STRIPE_SECRET_KEY, se reporta el estado local del usuario
+        }
+
+        return res.json({
+            success: true,
+            stripeStatus,
+            user: serializeUser(user)
+        });
+    } catch (err) {
+        return res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+app.post('/api/stripe/customer-portal', authMiddleware, async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+        const originUrl = req.headers.origin || `${req.protocol}://${req.get('host')}`;
+        const result = await stripeLib.createBillingPortalSession({ user, returnUrl: originUrl });
+        return res.json({ success: true, ...result });
+    } catch (err) {
+        return res.status(err.status || 500).json({ success: false, message: err.message });
+    }
+});
+
+// ── Cupones ────────────────────────────────────────────────────
 app.get('/api/admin/coupons', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const coupons = await Coupon.find().sort({ createdAt: -1 });
-        res.json({ success: true, coupons });
-    } catch (e) {
-        res.status(500).json({ success: false, message: 'Error', error: e.message });
+        const list = await prisma.coupon.findMany({ include: { memberships: true }, orderBy: { createdAt: 'desc' } });
+        res.json({ success: true, coupons: list.map(serializeCoupon) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error obteniendo cupones' });
     }
 });
 
-// Crear cupón
 app.post('/api/admin/coupons', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const body = req.body || {};
-        const code = normalizeCouponCode(body.code);
-        const type = body.type;
-        const value = Number(body.value);
-        if (!code) return res.status(400).json({ success: false, message: 'Código requerido' });
-        if (!['percent', 'fixed'].includes(type)) return res.status(400).json({ success: false, message: 'Tipo inválido' });
-        if (!Number.isFinite(value) || value <= 0) return res.status(400).json({ success: false, message: 'Valor inválido' });
-
-        const doc = new Coupon({
-            code,
-            description: (body.description || '').toString(),
-            type,
-            value,
-            currency: (body.currency || 'PEN').toString(),
-            startsAt: body.startsAt ? new Date(body.startsAt) : null,
-            endsAt: body.endsAt ? new Date(body.endsAt) : null,
-            isActive: body.isActive !== false,
-            maxRedemptions: Number(body.maxRedemptions) || 0,
-            perUserLimit: Number(body.perUserLimit) || 0,
-            applicableMembershipIds: Array.isArray(body.applicableMembershipIds) ? body.applicableMembershipIds : [],
-            updatedAt: new Date()
+        const b = req.body || {};
+        const code = normalizeCouponCode(b.code);
+        if (!code) return res.status(400).json({ success: false, message: 'Código de cupón requerido' });
+        const rec = await prisma.coupon.create({
+            data: {
+                code,
+                description: String(b.description || ''),
+                type: b.type === 'fixed' ? 'fixed' : 'percent',
+                value: Number(b.value || 0),
+                currency: String(b.currency || 'USD').toUpperCase(),
+                startsAt: b.startsAt ? new Date(b.startsAt) : null,
+                endsAt: b.endsAt ? new Date(b.endsAt) : null,
+                isActive: b.isActive !== undefined ? Boolean(b.isActive) : true,
+                maxRedemptions: Number(b.maxRedemptions || 0),
+                perUserLimit: Number(b.perUserLimit || 0),
+                memberships: Array.isArray(b.applicableMembershipIds) && b.applicableMembershipIds.length
+                    ? { create: b.applicableMembershipIds.filter(isUuid).map((membershipId) => ({ membershipId })) }
+                    : undefined
+            },
+            include: { memberships: true }
         });
-        await doc.save();
-        res.json({ success: true, coupon: doc });
-    } catch (e) {
-        if (e && e.code === 11000) return res.status(409).json({ success: false, message: 'Ese código ya existe' });
-        res.status(500).json({ success: false, message: 'Error creando cupón', error: e.message });
+        res.status(201).json({ success: true, coupon: serializeCoupon(rec) });
+    } catch (error) {
+        if (error.code === 'P2002') return res.status(409).json({ success: false, message: 'Ese código de cupón ya existe' });
+        res.status(500).json({ success: false, message: 'Error creando cupón' });
     }
 });
 
-// Actualizar cupón
 app.put('/api/admin/coupons/:id', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const id = req.params.id;
-        const body = req.body || {};
-        const update = { updatedAt: new Date() };
-        if (body.code !== undefined) update.code = normalizeCouponCode(body.code);
-        if (body.description !== undefined) update.description = (body.description || '').toString();
-        if (body.type !== undefined) update.type = body.type;
-        if (body.value !== undefined) update.value = Number(body.value);
-        if (body.currency !== undefined) update.currency = (body.currency || 'PEN').toString();
-        if (body.startsAt !== undefined) update.startsAt = body.startsAt ? new Date(body.startsAt) : null;
-        if (body.endsAt !== undefined) update.endsAt = body.endsAt ? new Date(body.endsAt) : null;
-        if (body.isActive !== undefined) update.isActive = !!body.isActive;
-        if (body.maxRedemptions !== undefined) update.maxRedemptions = Number(body.maxRedemptions) || 0;
-        if (body.perUserLimit !== undefined) update.perUserLimit = Number(body.perUserLimit) || 0;
-        if (body.applicableMembershipIds !== undefined) update.applicableMembershipIds = Array.isArray(body.applicableMembershipIds) ? body.applicableMembershipIds : [];
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        const b = req.body || {};
+        const data = { updatedAt: new Date() };
+        if (b.code !== undefined) data.code = normalizeCouponCode(b.code);
+        if (b.description !== undefined) data.description = String(b.description);
+        if (b.type !== undefined) data.type = b.type === 'fixed' ? 'fixed' : 'percent';
+        if (b.value !== undefined) data.value = Number(b.value);
+        if (b.currency !== undefined) data.currency = String(b.currency).toUpperCase();
+        if (b.startsAt !== undefined) data.startsAt = b.startsAt ? new Date(b.startsAt) : null;
+        if (b.endsAt !== undefined) data.endsAt = b.endsAt ? new Date(b.endsAt) : null;
+        if (b.isActive !== undefined) data.isActive = Boolean(b.isActive);
+        if (b.maxRedemptions !== undefined) data.maxRedemptions = Number(b.maxRedemptions || 0);
+        if (b.perUserLimit !== undefined) data.perUserLimit = Number(b.perUserLimit || 0);
 
-        const doc = await Coupon.findByIdAndUpdate(id, update, { new: true });
-        if (!doc) return res.status(404).json({ success: false, message: 'Cupón no encontrado' });
-        res.json({ success: true, coupon: doc });
-    } catch (e) {
-        if (e && e.code === 11000) return res.status(409).json({ success: false, message: 'Ese código ya existe' });
-        res.status(500).json({ success: false, message: 'Error actualizando cupón', error: e.message });
+        const rec = await prisma.$transaction(async (tx) => {
+            if (Array.isArray(b.applicableMembershipIds)) {
+                await tx.couponMembership.deleteMany({ where: { couponId: req.params.id } });
+                if (b.applicableMembershipIds.length) {
+                    await tx.couponMembership.createMany({
+                        data: b.applicableMembershipIds.filter(isUuid).map((membershipId) => ({ couponId: req.params.id, membershipId }))
+                    });
+                }
+            }
+            return tx.coupon.update({ where: { id: req.params.id }, data, include: { memberships: true } });
+        });
+        res.json({ success: true, coupon: serializeCoupon(rec) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error actualizando cupón' });
     }
 });
 
-// Eliminar cupón
 app.delete('/api/admin/coupons/:id', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        await Coupon.findByIdAndDelete(req.params.id);
-        res.json({ success: true });
-    } catch (e) {
-        res.status(500).json({ success: false, message: 'Error eliminando cupón', error: e.message });
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        await prisma.coupon.delete({ where: { id: req.params.id } });
+        res.json({ success: true, message: 'Cupón eliminado' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error eliminando cupón' });
     }
 });
 
-// Validar cupón (para el checkout)
 app.post('/api/coupons/validate', authMiddleware, async (req, res) => {
     try {
         const { code, membershipId } = req.body || {};
         const c = normalizeCouponCode(code);
         if (!c) return res.status(400).json({ success: false, message: 'Ingresa un cupón' });
-        if (!membershipId) return res.status(400).json({ success: false, message: 'Plan requerido' });
+        if (!membershipId || !isUuid(membershipId)) return res.status(400).json({ success: false, message: 'Plan requerido' });
 
-        const membership = await Membership.findById(membershipId);
+        const membership = await prisma.membership.findUnique({ where: { id: membershipId } });
         if (!membership) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
 
-        const coupon = await Coupon.findOne({ code: c });
+        const coupon = await prisma.coupon.findUnique({ where: { code: c }, include: { memberships: true } });
         if (!coupon || !coupon.isActive) return res.status(404).json({ success: false, message: 'Cupón inválido' });
         if (!couponNowInRange(coupon.startsAt, coupon.endsAt)) return res.status(400).json({ success: false, message: 'Cupón fuera de fecha' });
-        if (coupon.maxRedemptions && coupon.maxRedemptions > 0 && (coupon.redeemedCount || 0) >= coupon.maxRedemptions) {
+        if (coupon.maxRedemptions > 0 && coupon.redeemedCount >= coupon.maxRedemptions) {
             return res.status(400).json({ success: false, message: 'Cupón agotado' });
         }
-        if (coupon.applicableMembershipIds && coupon.applicableMembershipIds.length) {
-            const ok = coupon.applicableMembershipIds.some(id => id.toString() === membershipId.toString());
-            if (!ok) return res.status(400).json({ success: false, message: 'Cupón no aplica a este plan' });
+        if (coupon.memberships.length && !coupon.memberships.some((m) => m.membershipId === membershipId)) {
+            return res.status(400).json({ success: false, message: 'Cupón no aplica a este plan' });
         }
-        if (req.user?.id && coupon.perUserLimit && coupon.perUserLimit > 0) {
-            const used = await CouponRedemption.countDocuments({ couponId: coupon._id, userId: req.user.id, membershipId });
+        if (coupon.perUserLimit > 0) {
+            const used = await prisma.couponRedemption.count({
+                where: { couponId: coupon.id, userId: req.user.id, membershipId }
+            });
             if (used >= coupon.perUserLimit) return res.status(400).json({ success: false, message: 'Límite de uso alcanzado' });
         }
 
-        const membershipCurrency = membership.currency || 'PEN';
-        const calc = computeCouponDiscount({ membershipPrice: membership.price, membershipCurrency, coupon });
+        const calc = computeCouponDiscount({
+            membershipPrice: Number(membership.price),
+            membershipCurrency: membership.currency,
+            coupon: { ...coupon, value: Number(coupon.value) }
+        });
         if (!calc) return res.status(400).json({ success: false, message: 'Cupón no compatible con la moneda' });
 
-        const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
         res.json({
             success: true,
-            coupon: { code: coupon.code, description: coupon.description || '', type: coupon.type, value: coupon.value, currency: coupon.currency || 'PEN' },
-            pricing: { currency: membershipCurrency, original: round2(calc.original), discount: round2(calc.discount), final: round2(calc.final) }
+            coupon: { code: coupon.code, description: coupon.description, type: coupon.type, value: Number(coupon.value), currency: coupon.currency },
+            pricing: { currency: membership.currency, original: round2(calc.original), discount: round2(calc.discount), final: round2(calc.final) }
         });
     } catch (e) {
-        res.status(500).json({ success: false, message: 'Error', error: e.message });
+        res.status(500).json({ success: false, message: 'Error validando cupón' });
     }
 });
 
-// ===================================
-// RUTAS DE USUARIOS (ADMIN)
-// ===================================
-
-// Obtener todos los usuarios
+// ── Usuarios (Admin) ───────────────────────────────────────────
 app.get('/api/admin/users', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const users = await User.find().select('-password').populate('referredBy', 'name lastName email role').sort({ createdAt: -1 });
-        res.json({ success: true, users });
+        const users = await prisma.user.findMany({ orderBy: { createdAt: 'desc' } });
+        res.json({ success: true, users: users.map(serializeUser) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error obteniendo usuarios' });
     }
 });
 
 app.post('/api/admin/users', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const { name, lastName, email, phone, country, password, role, sellerCode } = req.body;
-        
-        if (role === 'vendedor' || role === 'director') {
-            return res.status(403).json({
-                success: false,
-                message: `La creación manual de ${role === 'director' ? 'directores de ventas' : 'vendedores'} está deshabilitada. Deben registrarse mediante el enlace de invitación oficial.`
-            });
-        }
+        const { name, lastName, email, password, role, permissions, canCreate, canEdit } = req.body || {};
+        if (!name || !email || !password) return res.status(400).json({ success: false, message: 'Nombre, email y contraseña requeridos' });
+        const normalizedEmail = String(email).toLowerCase().trim();
+        const exists = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+        if (exists) return res.status(409).json({ success: false, message: 'Email ya registrado' });
 
-        const existingUser = await User.findOne({ email });
-        if (existingUser) {
-            return res.status(400).json({ success: false, message: 'El correo electrónico ya está registrado' });
-        }
-
-        const user = new User({
-            name,
-            lastName,
-            email,
-            phone,
-            country,
-            password,
-            role: role || 'user',
-            sellerCode: sellerCode || undefined,
-            registeredRole: role || 'user',
-            // Un cliente creado por la empresa queda con la empresa como responsable comercial
-            referredBy: (role || 'user') === 'user' ? req.user.id : null,
-            invitedByRole: (role || 'user') === 'user' ? 'admin' : null
+        const targetRole = ['user', 'admin', 'vendedor', 'director'].includes(role) ? role : 'user';
+        const relation = targetRole === 'admin' ? {} : await companyRelation(targetRole);
+        const passwordHash = await bcrypt.hash(String(password), 12);
+        const user = await prisma.user.create({
+            data: {
+                name: String(name).trim(),
+                lastName: lastName ? String(lastName).trim() : null,
+                email: normalizedEmail,
+                passwordHash,
+                role: targetRole,
+                sellerCode: targetRole === 'vendedor' ? await generateUniqueCode('TB') : (targetRole === 'director' ? await generateUniqueCode('TD') : null),
+                permissions: Array.isArray(permissions) ? permissions : [],
+                canCreate: canCreate !== undefined ? Boolean(canCreate) : true,
+                canEdit: canEdit !== undefined ? Boolean(canEdit) : true,
+                ...relation
+            }
         });
-
-        await user.save();
-        res.json({ success: true, message: 'Usuario creado exitosamente', userId: user._id });
+        res.status(201).json({ success: true, user: serializeUser(user) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error al crear usuario', error: error.message });
+        res.status(500).json({ success: false, message: 'Error creando usuario' });
     }
 });
 
-// Actualizar membresía de un usuario (admin)
 app.put('/api/admin/users/:id/membership', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const { membershipId, action } = req.body;
-        const user = await User.findById(req.params.id);
-        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
-
-        if (action === 'revoke') {
-            user.activeMembership = null;
-            user.membershipPlan = null;
-            user.membershipExpiresAt = null;
-        } else if (membershipId) {
-            const membership = await Membership.findById(membershipId);
-            if (!membership) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
-
-            let expiresAt = new Date();
-            if (membership.durationDays > 0) {
-                expiresAt.setDate(expiresAt.getDate() + membership.durationDays);
-            } else {
-                expiresAt.setFullYear(expiresAt.getFullYear() + 100);
-            }
-            user.activeMembership = membership._id;
-            user.membershipPlan = membership.name;
-            user.membershipExpiresAt = expiresAt;
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        const { membershipId, durationDays, revoke } = req.body || {};
+        if (revoke) {
+            const updated = await prisma.user.update({
+                where: { id: req.params.id },
+                data: { activeMembershipId: null, membershipPlan: null, membershipExpiresAt: null, membershipAutoRenew: false }
+            });
+            return res.json({ success: true, user: serializeUser(updated) });
         }
-        await user.save();
-        res.json({ success: true, message: 'Membresía actualizada', user: { ...user.toObject(), password: undefined } });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
+        if (!membershipId || !isUuid(membershipId)) return res.status(400).json({ success: false, message: 'Plan requerido' });
+        const membership = await prisma.membership.findUnique({ where: { id: membershipId } });
+        if (!membership) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
 
-// Verificar acceso a curso (para el frontend de curso)
-app.get('/api/auth/check-access', authMiddleware, async (req, res) => {
-    try {
-        const user = await User.findById(req.user.id);
-        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
-
-        const hasMembership = user.hasMembership();
-        const isAdmin = user.role === 'admin';
-        const hasAccess = hasMembership || isAdmin;
-
-        console.log(`[AccessCheck] User: ${user.email}, Role: ${user.role}, HasMembership: ${hasMembership}, HasAccess: ${hasAccess}`);
-
-        res.json({
-            success: true,
-            hasAccess,
-            hasMembership,
-            membershipPlan: user.membershipPlan,
-            membershipExpiresAt: user.membershipExpiresAt,
-            role: user.role
+        const days = Number(durationDays || membership.durationDays || 30);
+        const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+        const updated = await prisma.user.update({
+            where: { id: req.params.id },
+            data: { activeMembershipId: membership.id, membershipPlan: membership.name, membershipExpiresAt: expiresAt }
         });
+        res.json({ success: true, user: serializeUser(updated) });
     } catch (error) {
-        console.error('[AccessCheck] Error:', error);
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error actualizando membresía' });
     }
 });
 
-// ===================================
-// RUTAS DE CATEGORÍAS (ADMIN)
-// ===================================
-
-// Obtener todas las categorías (admin)
-app.get('/api/admin/categories', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        const categories = await Category.find().sort({ name: 1 });
-        res.json({ success: true, categories });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
-
-// Crear categoría
-app.post('/api/admin/categories', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        const { name } = req.body;
-        if (!name) return res.status(400).json({ success: false, message: 'El nombre es requerido' });
-        
-        const existing = await Category.findOne({ name: name.toUpperCase() });
-        if (existing) return res.status(400).json({ success: false, message: 'La categoría ya existe' });
-
-        const category = new Category({
-            name: name.toUpperCase()
-        });
-        await category.save();
-        res.json({ success: true, category });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error creando categoría', error: error.message });
-    }
-});
-
-// Actualizar categoría
-app.put('/api/admin/categories/:id', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        const { name } = req.body;
-        const updateData = { updatedAt: Date.now() };
-        if (name) updateData.name = name.toUpperCase();
-
-        const category = await Category.findByIdAndUpdate(req.params.id, updateData, { new: true });
-        if (!category) return res.status(404).json({ success: false, message: 'Categoría no encontrada' });
-        res.json({ success: true, category });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error actualizando categoría', error: error.message });
-    }
-});
-
-// Eliminar categoría
-app.delete('/api/admin/categories/:id', authMiddleware, adminMiddleware, async (req, res) => {
-    try {
-        const category = await Category.findByIdAndDelete(req.params.id);
-        if (!category) return res.status(404).json({ success: false, message: 'Categoría no encontrada' });
-        res.json({ success: true, message: 'Categoría eliminada' });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error eliminando categoría', error: error.message });
-    }
-});
-
-// ===================================
-// RUTAS DE CATEGORÍAS (PÚBLICAS)
-// ===================================
-
+// ── Categorías ─────────────────────────────────────────────────
 app.get('/api/categories', async (req, res) => {
     try {
-        const categories = await Category.find().sort({ name: 1 });
-        res.json({ success: true, categories });
+        const list = await prisma.category.findMany({ orderBy: { name: 'asc' } });
+        res.json({ success: true, categories: list.map(serializeCategory) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error obteniendo categorías' });
     }
 });
 
-// ===================================
-// RUTAS DE LA API - CURSOS
-// ===================================
+app.get('/api/admin/categories', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const list = await prisma.category.findMany({ orderBy: { name: 'asc' } });
+        res.json({ success: true, categories: list.map(serializeCategory) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error obteniendo categorías' });
+    }
+});
+
+app.post('/api/admin/categories', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const name = String((req.body && req.body.name) || '').trim();
+        if (!name) return res.status(400).json({ success: false, message: 'Nombre requerido' });
+        const cat = await prisma.category.create({ data: { name } });
+        res.status(201).json({ success: true, category: serializeCategory(cat) });
+    } catch (error) {
+        if (error.code === 'P2002') return res.status(409).json({ success: false, message: 'La categoría ya existe' });
+        res.status(500).json({ success: false, message: 'Error creando categoría' });
+    }
+});
+
+app.put('/api/admin/categories/:id', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        const name = String((req.body && req.body.name) || '').trim();
+        if (!name) return res.status(400).json({ success: false, message: 'Nombre requerido' });
+        const cat = await prisma.category.update({ where: { id: req.params.id }, data: { name, updatedAt: new Date() } });
+        res.json({ success: true, category: serializeCategory(cat) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error actualizando categoría' });
+    }
+});
+
+app.delete('/api/admin/categories/:id', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        await prisma.category.delete({ where: { id: req.params.id } });
+        res.json({ success: true, message: 'Categoría eliminada' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error eliminando categoría' });
+    }
+});
+
+// ── Cursos, capítulos, episodios y reproducción Bunny Stream ───
+const courseInclude = {
+    chapters: {
+        orderBy: { order: 'asc' },
+        include: { episodes: { orderBy: { order: 'asc' } } }
+    }
+};
+
+function isAdminRequest(req) {
+    const h = req.headers.authorization;
+    if (!h || !h.startsWith('Bearer ')) return false;
+    try {
+        return jwt.verify(h.split(' ')[1], JWT_SECRET).role === 'admin';
+    } catch {
+        return false;
+    }
+}
 
 app.get('/api/courses', async (req, res) => {
     try {
-        const courses = await Course.find().sort({ createdAt: -1, order: 1 });
-        res.json({ success: true, courses });
+        const list = await prisma.course.findMany({ include: courseInclude, orderBy: [{ order: 'asc' }, { createdAt: 'desc' }] });
+        const includeAdminFields = isAdminRequest(req);
+        res.json({ success: true, courses: await Promise.all(list.map((c) => resolveCourseMedia(c, { includeAdminFields }))) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error obteniendo cursos', error: error.message });
+        res.status(500).json({ success: false, message: 'Error obteniendo cursos' });
     }
 });
 
 app.get('/api/courses/featured', async (req, res) => {
     try {
-        const featured = await Course.find({ featured: true }).sort({ createdAt: -1, order: 1 });
-        res.json({ success: true, courses: featured });
+        const list = await prisma.course.findMany({ where: { featured: true }, include: courseInclude, orderBy: { order: 'asc' } });
+        res.json({ success: true, courses: await Promise.all(list.map((c) => resolveCourseMedia(c))) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error obteniendo cursos destacados' });
     }
 });
 
 app.get('/api/courses/:id', async (req, res) => {
     try {
-        const course = await Course.findById(req.params.id);
-        if (course) res.json({ success: true, course });
-        else res.status(404).json({ success: false, message: 'Curso no encontrado' });
+        if (!isUuid(req.params.id)) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
+        const course = await prisma.course.findUnique({ where: { id: req.params.id }, include: courseInclude });
+        if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
+        const includeAdminFields = isAdminRequest(req);
+        res.json({ success: true, course: await resolveCourseMedia(course, { includeAdminFields }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error obteniendo curso' });
     }
 });
 
-app.post('/api/courses', async (req, res) => {
+app.post('/api/courses', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const esp = ['basico', 'intermedio', 'avanzado'].includes(req.body.especializacion)
-            ? req.body.especializacion
-            : 'basico';
-        const newCourse = new Course({
-            name: req.body.name,
-            category: req.body.category,
-            especializacion: esp,
-            chapters: [],
-            totalChapters: parseInt(req.body.chapters) || 0,
-            totalEpisodes: parseInt(req.body.episodes) || 0,
-            videoUrl: req.body.videoUrl || '',
-            thumbnail: req.body.thumbnail || '/images/default-course.jpg',
-            description: req.body.description || '',
-            featured: req.body.featured === 'true' || req.body.featured === true,
-            order: Number(req.body.order) || 0
+        const b = req.body || {};
+        if (!b.name || !b.category) return res.status(400).json({ success: false, message: 'Nombre y categoría requeridos' });
+        const cat = await prisma.category.findUnique({ where: { name: String(b.category).trim() } });
+        const bunnyInfo = extractBunnyVideoInfo(b.bunnyTrailerVideoId || b.videoUrl);
+        const course = await prisma.course.create({
+            data: {
+                name: String(b.name).trim(),
+                category: String(b.category).trim(),
+                categoryId: cat ? cat.id : null,
+                especializacion: ['basico', 'intermedio', 'avanzado'].includes(b.especializacion) ? b.especializacion : 'basico',
+                order: Number(b.order || 0),
+                thumbnail: normalizeStoredImageRef(b.thumbnail || '/images/default-course.jpg'),
+                description: b.description ? String(b.description) : null,
+                videoUrl: b.videoUrl ? String(b.videoUrl) : null,
+                bunnyLibraryId: bunnyInfo ? bunnyInfo.libraryId : null,
+                bunnyTrailerVideoId: bunnyInfo ? bunnyInfo.videoId : null,
+                featured: Boolean(b.featured)
+            },
+            include: courseInclude
         });
-        await newCourse.save();
-        res.json({ success: true, course: newCourse });
+        res.status(201).json({ success: true, course: await resolveCourseMedia(course, { includeAdminFields: true }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error guardando curso', error: error.message });
+        res.status(500).json({ success: false, message: 'Error creando curso' });
     }
 });
 
-app.put('/api/courses/:id', async (req, res) => {
+app.put('/api/courses/:id', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const esp = ['basico', 'intermedio', 'avanzado'].includes(req.body.especializacion)
-            ? req.body.especializacion
-            : 'basico';
-        const updateData = {
-            name: req.body.name,
-            category: req.body.category,
-            especializacion: esp,
-            videoUrl: req.body.videoUrl,
-            thumbnail: req.body.thumbnail,
-            description: req.body.description,
-            featured: req.body.featured === 'true' || req.body.featured === true,
-            order: req.body.order !== undefined ? Number(req.body.order) : undefined,
-            updatedAt: Date.now()
-        };
-        if (req.body.chapters) updateData.totalChapters = parseInt(req.body.chapters);
-        if (req.body.episodes) updateData.totalEpisodes = parseInt(req.body.episodes);
-        Object.keys(updateData).forEach(key => key !== 'thumbnail' && (updateData[key] === undefined || updateData[key] === '') && delete updateData[key]);
-        if (updateData.thumbnail === '') delete updateData.thumbnail;
-
-        const course = await Course.findByIdAndUpdate(req.params.id, updateData, { new: true });
-        if (course) res.json({ success: true, course });
-        else res.status(404).json({ success: false, message: 'Curso no encontrado' });
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        const b = req.body || {};
+        const data = { updatedAt: new Date() };
+        if (b.name !== undefined) data.name = String(b.name).trim();
+        if (b.category !== undefined) {
+            data.category = String(b.category).trim();
+            const cat = await prisma.category.findUnique({ where: { name: data.category } });
+            data.categoryId = cat ? cat.id : null;
+        }
+        if (b.especializacion !== undefined && ['basico', 'intermedio', 'avanzado'].includes(b.especializacion)) data.especializacion = b.especializacion;
+        if (b.order !== undefined) data.order = Number(b.order || 0);
+        if (b.thumbnail !== undefined) data.thumbnail = normalizeStoredImageRef(b.thumbnail);
+        if (b.description !== undefined) data.description = b.description ? String(b.description) : null;
+        if (b.videoUrl !== undefined) data.videoUrl = b.videoUrl ? String(b.videoUrl) : null;
+        if (b.featured !== undefined) data.featured = Boolean(b.featured);
+        if (b.bunnyTrailerVideoId !== undefined) {
+            const info = extractBunnyVideoInfo(b.bunnyTrailerVideoId);
+            data.bunnyTrailerVideoId = info ? info.videoId : null;
+            data.bunnyLibraryId = info ? info.libraryId : null;
+        }
+        const course = await prisma.course.update({ where: { id: req.params.id }, data, include: courseInclude });
+        res.json({ success: true, course: await resolveCourseMedia(course, { includeAdminFields: true }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error actualizando curso' });
     }
 });
 
-app.delete('/api/courses/:id', async (req, res) => {
+app.delete('/api/courses/:id', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const course = await Course.findByIdAndDelete(req.params.id);
-        if (course) res.json({ success: true, message: 'Curso eliminado', course });
-        else res.status(404).json({ success: false, message: 'Curso no encontrado' });
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        await prisma.course.delete({ where: { id: req.params.id } });
+        res.json({ success: true, message: 'Curso eliminado' });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error eliminando curso' });
     }
 });
 
-// Capítulos
-app.post('/api/courses/:id/chapters', async (req, res) => {
+app.post('/api/courses/:id/chapters', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const course = await Course.findById(req.params.id);
-        if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
-        course.chapters.push({
-            title: req.body.title,
-            description: req.body.description,
-            order: req.body.order || (course.chapters.length + 1),
-            episodes: []
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        const { title, description, order } = req.body || {};
+        if (!title) return res.status(400).json({ success: false, message: 'Título requerido' });
+        const count = await prisma.chapter.count({ where: { courseId: req.params.id } });
+        await prisma.chapter.create({
+            data: { courseId: req.params.id, title: String(title).trim(), description: description ? String(description) : null, order: order !== undefined ? Number(order) : count + 1 }
         });
-        await course.save();
-        res.json({ success: true, chapter: course.chapters[course.chapters.length - 1], course });
+        const course = await prisma.course.findUnique({ where: { id: req.params.id }, include: courseInclude });
+        res.status(201).json({ success: true, course: serializeCourse(course, { includeAdminFields: true }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error creando capítulo' });
     }
 });
 
-app.put('/api/courses/:courseId/chapters/:chapterId', async (req, res) => {
+app.put('/api/courses/:courseId/chapters/:chapterId', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const course = await Course.findById(req.params.courseId);
-        if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
-        const chapter = course.chapters.id(req.params.chapterId);
-        if (!chapter) return res.status(404).json({ success: false, message: 'Capítulo no encontrado' });
-        if (req.body.title) chapter.title = req.body.title;
-        if (req.body.description) chapter.description = req.body.description;
-        if (req.body.order) chapter.order = req.body.order;
-        await course.save();
-        res.json({ success: true, chapter, course });
+        if (!isUuid(req.params.chapterId)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        const { title, description, order } = req.body || {};
+        const data = {};
+        if (title !== undefined) data.title = String(title).trim();
+        if (description !== undefined) data.description = description ? String(description) : null;
+        if (order !== undefined) data.order = Number(order);
+        await prisma.chapter.update({ where: { id: req.params.chapterId }, data });
+        const course = await prisma.course.findUnique({ where: { id: req.params.courseId }, include: courseInclude });
+        res.json({ success: true, course: serializeCourse(course, { includeAdminFields: true }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error actualizando capítulo' });
     }
 });
 
-app.delete('/api/courses/:courseId/chapters/:chapterId', async (req, res) => {
+app.delete('/api/courses/:courseId/chapters/:chapterId', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const course = await Course.findById(req.params.courseId);
-        if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
-        course.chapters.pull({ _id: req.params.chapterId });
-        await course.save();
-        res.json({ success: true, message: 'Capítulo eliminado', course });
+        if (!isUuid(req.params.chapterId)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        await prisma.chapter.delete({ where: { id: req.params.chapterId } });
+        const course = await prisma.course.findUnique({ where: { id: req.params.courseId }, include: courseInclude });
+        res.json({ success: true, course: serializeCourse(course, { includeAdminFields: true }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error eliminando capítulo' });
     }
 });
 
-// Episodios
-app.post('/api/courses/:courseId/chapters/:chapterId/episodes', async (req, res) => {
+app.post('/api/courses/:courseId/chapters/:chapterId/episodes', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const course = await Course.findById(req.params.courseId);
-        if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
-        const chapter = course.chapters.id(req.params.chapterId);
-        if (!chapter) return res.status(404).json({ success: false, message: 'Capítulo no encontrado' });
-        chapter.episodes.push({
-            title: req.body.title,
-            videoUrl: req.body.videoUrl,
-            duration: req.body.duration,
-            description: req.body.description,
-            thumbnail: req.body.thumbnail || '',
-            order: req.body.order || (chapter.episodes.length + 1)
+        if (!isUuid(req.params.chapterId)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        const { title, videoUrl, bunnyVideoId, bunnyLibraryId, duration, description, thumbnail, order } = req.body || {};
+        if (!title || (!videoUrl && !bunnyVideoId)) {
+            return res.status(400).json({ success: false, message: 'Título y video (URL o Bunny Video ID) son requeridos' });
+        }
+        const bunnyInfo = extractBunnyVideoInfo(bunnyVideoId || videoUrl);
+        const count = await prisma.episode.count({ where: { chapterId: req.params.chapterId } });
+        await prisma.episode.create({
+            data: {
+                chapterId: req.params.chapterId,
+                title: String(title).trim(),
+                videoUrl: videoUrl ? String(videoUrl).trim() : '',
+                bunnyLibraryId: (bunnyLibraryId && String(bunnyLibraryId).trim()) || (bunnyInfo && bunnyInfo.libraryId) || null,
+                bunnyVideoId: bunnyInfo ? bunnyInfo.videoId : null,
+                duration: duration ? String(duration).trim() : null,
+                description: description ? String(description) : null,
+                thumbnail: normalizeStoredImageRef(thumbnail || ''),
+                order: order !== undefined ? Number(order) : count + 1
+            }
         });
-        await course.save();
-        res.json({ success: true, episode: chapter.episodes[chapter.episodes.length - 1], course });
+        const course = await prisma.course.findUnique({ where: { id: req.params.courseId }, include: courseInclude });
+        res.status(201).json({ success: true, course: await resolveCourseMedia(course, { includeAdminFields: true }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error creando episodio' });
     }
 });
 
-app.put('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', async (req, res) => {
+app.put('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const course = await Course.findById(req.params.courseId);
-        if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
-        const chapter = course.chapters.id(req.params.chapterId);
-        if (!chapter) return res.status(404).json({ success: false, message: 'Capítulo no encontrado' });
-        const episode = chapter.episodes.id(req.params.episodeId);
-        if (!episode) return res.status(404).json({ success: false, message: 'Episodio no encontrado' });
-        if (req.body.title) episode.title = req.body.title;
-        if (req.body.videoUrl) episode.videoUrl = req.body.videoUrl;
-        if (req.body.duration !== undefined) episode.duration = req.body.duration;
-        if (req.body.description !== undefined) episode.description = req.body.description;
-        if (req.body.thumbnail !== undefined) episode.thumbnail = req.body.thumbnail;
-        if (req.body.order) episode.order = req.body.order;
-        await course.save();
-        res.json({ success: true, episode, course });
+        if (!isUuid(req.params.episodeId)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        const { title, videoUrl, bunnyVideoId, bunnyLibraryId, duration, description, thumbnail, order } = req.body || {};
+        const data = {};
+        if (title !== undefined) data.title = String(title).trim();
+        if (videoUrl !== undefined) data.videoUrl = String(videoUrl).trim();
+        if (duration !== undefined) data.duration = duration ? String(duration).trim() : null;
+        if (description !== undefined) data.description = description ? String(description) : null;
+        if (thumbnail !== undefined) data.thumbnail = normalizeStoredImageRef(thumbnail);
+        if (order !== undefined) data.order = Number(order);
+        if (bunnyVideoId !== undefined || videoUrl !== undefined) {
+            const info = extractBunnyVideoInfo(bunnyVideoId || videoUrl);
+            if (bunnyVideoId === '' && !info) {
+                data.bunnyVideoId = null;
+                data.bunnyLibraryId = null;
+            } else if (info) {
+                data.bunnyVideoId = info.videoId;
+                data.bunnyLibraryId = (bunnyLibraryId && String(bunnyLibraryId).trim()) || info.libraryId || getBunnyConfig().libraryId || null;
+            }
+        }
+        await prisma.episode.update({ where: { id: req.params.episodeId }, data });
+        const course = await prisma.course.findUnique({ where: { id: req.params.courseId }, include: courseInclude });
+        res.json({ success: true, course: await resolveCourseMedia(course, { includeAdminFields: true }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error actualizando episodio' });
     }
 });
 
-app.delete('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', async (req, res) => {
+app.delete('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const course = await Course.findById(req.params.courseId);
-        if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
-        const chapter = course.chapters.id(req.params.chapterId);
-        if (!chapter) return res.status(404).json({ success: false, message: 'Capítulo no encontrado' });
-        chapter.episodes.pull({ _id: req.params.episodeId });
-        await course.save();
-        res.json({ success: true, message: 'Episodio eliminado', course });
+        if (!isUuid(req.params.episodeId)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        await prisma.episode.delete({ where: { id: req.params.episodeId } });
+        const course = await prisma.course.findUnique({ where: { id: req.params.courseId }, include: courseInclude });
+        res.json({ success: true, course: serializeCourse(course, { includeAdminFields: true }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error eliminando episodio' });
     }
 });
 
-// Subir imagen
-app.post('/api/upload', upload.single('image'), (req, res) => {
-    if (!req.file) return res.status(400).json({ success: false, message: 'No se subió ninguna imagen' });
-    res.json({ success: true, imageUrl: '/uploads/' + req.file.filename });
+// Reproducción segura de episodios (Bunny Stream firmado temporalmente)
+app.get('/api/episodes/:episodeId/play', authMiddleware, async (req, res) => {
+    try {
+        if (!isUuid(req.params.episodeId)) {
+            return res.status(400).json({ success: false, message: 'ID de episodio inválido.' });
+        }
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+
+        const hasAccess = user.role === 'admin' || userHasActiveMembership(user);
+        if (!hasAccess) {
+            return res.status(403).json({
+                success: false,
+                code: 'MEMBERSHIP_REQUIRED',
+                message: 'Necesitas una suscripción activa para reproducir este episodio.'
+            });
+        }
+
+        const episode = await prisma.episode.findUnique({ where: { id: req.params.episodeId } });
+        if (!episode) {
+            return res.status(404).json({ success: false, message: 'Episodio no encontrado.' });
+        }
+
+        if (episode.bunnyVideoId) {
+            const signed = generateSignedEmbedUrl(episode.bunnyVideoId, {
+                libraryId: episode.bunnyLibraryId || undefined
+            });
+            return res.json({
+                success: true,
+                provider: 'bunny',
+                episodeId: episode.id,
+                embedUrl: signed.embedUrl,
+                expiresAt: signed.expiresAt
+            });
+        }
+
+        return res.json({
+            success: true,
+            provider: 'legacy',
+            episodeId: episode.id,
+            embedUrl: episode.videoUrl || ''
+        });
+    } catch (err) {
+        logger.error('episode_play_error', { message: err.message });
+        return res.status(500).json({ success: false, message: 'No se pudo generar el enlace de reproducción.' });
+    }
 });
 
-// ===================================
-// RUTAS DE PÁGINAS
-// ===================================
+// Subida de imágenes a Cloudflare R2 (bucket privado con Presigned URLs)
+app.post('/api/upload', authMiddleware, adminMiddleware, upload.single('image'), async (req, res) => {
+    try {
+        if (!req.file) return res.status(400).json({ success: false, message: 'No se subió ninguna imagen' });
+        const folder = String((req.query && req.query.folder) || (req.body && req.body.folder) || 'general').trim();
 
-app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
-app.get('/login', (req, res) => res.sendFile(path.join(__dirname, 'public', 'login.html')));
-app.get('/register', (req, res) => res.sendFile(path.join(__dirname, 'public', 'register.html')));
-app.get('/membresia', (req, res) => res.sendFile(path.join(__dirname, 'public', 'membresia.html')));
-app.get('/membresias', (req, res) => res.sendFile(path.join(__dirname, 'public', 'membresia.html')));
-app.get('/perfil', (req, res) => res.sendFile(path.join(__dirname, 'public', 'perfil.html')));
-app.get('/admin-login', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin-login.html')));
-app.get('/vendedor-login', (req, res) => res.sendFile(path.join(__dirname, 'public', 'vendedor-login.html')));
-app.get('/registro/vendedor', (req, res) => res.sendFile(path.join(__dirname, 'public', 'registro-vendedor.html')));
-app.get('/curso/:id', (req, res) => res.sendFile(path.join(__dirname, 'public', 'curso.html')));
-app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
-app.get('/admin/content/:id', (req, res) => res.sendFile(path.join(__dirname, 'public', 'content-manager.html')));
-app.get('/vendedor', (req, res) => res.sendFile(path.join(__dirname, 'public', 'vendedor.html')));
-app.get('/director', (req, res) => res.sendFile(path.join(__dirname, 'public', 'vendedor.html')));
-app.get('/registro/director', (req, res) => res.sendFile(path.join(__dirname, 'public', 'registro-director.html')));
+        if (isR2Configured()) {
+            const uploaded = await uploadBufferToR2({
+                buffer: req.file.buffer,
+                contentType: req.file.mimetype,
+                originalName: req.file.originalname,
+                folder
+            });
+            return res.json({
+                success: true,
+                provider: 'cloudflare-r2',
+                key: uploaded.key,
+                r2Ref: uploaded.r2Ref,
+                imageUrl: uploaded.signedUrl,
+                signedUrl: uploaded.signedUrl,
+                expiresAt: uploaded.expiresAt
+            });
+        }
 
-// Equipo del director: vendedores invitados por él con sus ventas
+        // Fallback local si R2 no está configurado
+        const uploadDir = path.join(__dirname, 'uploads');
+        if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+        const filename = `${Date.now()}-${Math.round(Math.random() * 1e9)}${path.extname(req.file.originalname)}`;
+        fs.writeFileSync(path.join(uploadDir, filename), req.file.buffer);
+        return res.json({ success: true, provider: 'local', imageUrl: `/uploads/${filename}` });
+    } catch (err) {
+        logger.error('upload_error', { message: err.message });
+        return res.status(500).json({ success: false, message: 'Error al subir la imagen.' });
+    }
+});
+
+// Listar objetos del bucket privado Cloudflare R2 con Presigned URLs (solo admin)
+app.get('/api/admin/r2/objects', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        if (!isR2Configured()) {
+            return res.status(503).json({ success: false, message: 'Cloudflare R2 no está configurado.' });
+        }
+        const prefix = String(req.query.prefix || '').trim();
+        const maxKeys = Number(req.query.maxKeys || 100);
+        const objects = await listObjectsInR2({ prefix, maxKeys });
+        return res.json({ success: true, bucket: process.env.R2_BUCKET_NAME, objects });
+    } catch (err) {
+        logger.error('r2_list_error', { message: err.message });
+        return res.status(400).json({ success: false, message: err.message });
+    }
+});
+
+// Firmar una Presigned URL temporal para una imagen privada en R2
+app.get('/api/media/sign', authMiddleware, async (req, res) => {
+    try {
+        if (!isR2Configured()) {
+            return res.status(503).json({ success: false, message: 'Cloudflare R2 no está configurado.' });
+        }
+        const key = String(req.query.key || '').trim();
+        if (!key) return res.status(400).json({ success: false, message: 'Parámetro key requerido.' });
+        const signed = await getPresignedReadUrl(key);
+        return res.json({ success: true, ...signed });
+    } catch (err) {
+        return res.status(400).json({ success: false, message: err.message });
+    }
+});
+
+// ── Rutas de Director de Ventas y Vendedores ───────────────────
 app.get('/api/director/team', authMiddleware, directorMiddleware, async (req, res) => {
     try {
-        res.json({ success: true, sellers: await getDirectorTeam(User, PaymentModel, Membership, req.user.id) });
+        res.json({ success: true, sellers: await getDirectorTeam(req.user.id) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error cargando equipo', error: error.message });
+        res.status(500).json({ success: false, message: 'Error' });
     }
 });
 
-// Ventas del mes de los vendedores del director (separadas de las personales)
 app.get('/api/director/team-summary', authMiddleware, directorMiddleware, async (req, res) => {
     try {
         const now = new Date();
         const year = parseInt(req.query.year || now.getFullYear(), 10);
         const month = parseInt(req.query.month || (now.getMonth() + 1), 10);
-        res.json({ success: true, summary: await getTeamMonthlySales(User, PaymentModel, Membership, req.user.id, year, month) });
+        res.json({ success: true, summary: await getTeamMonthlySales(req.user.id, year, month) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error cargando ventas del equipo', error: error.message });
+        res.status(500).json({ success: false, message: 'Error' });
     }
 });
 
-// Detalle de un vendedor del equipo: sus clientes y ventas
 app.get('/api/director/team/:sellerId', authMiddleware, directorMiddleware, async (req, res) => {
     try {
-        const detail = await getSellerClients(User, PaymentModel, Membership, req.user.id, req.params.sellerId);
+        const detail = await getSellerClients(req.user.id, req.params.sellerId);
         if (!detail) return res.status(404).json({ success: false, message: 'El vendedor no pertenece a tu equipo.' });
         res.json({ success: true, ...detail });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error cargando vendedor', error: error.message });
+        res.status(500).json({ success: false, message: 'Error' });
     }
 });
 
-// Directores recomendados por el director
 app.get('/api/director/directors', authMiddleware, directorMiddleware, async (req, res) => {
     try {
-        res.json({ success: true, directors: await getDirectorDirectors(User, req.user.id) });
+        res.json({ success: true, directors: await getDirectorDirectors(req.user.id) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error cargando directores', error: error.message });
+        res.status(500).json({ success: false, message: 'Error' });
     }
 });
 
-// ===================================
-// RUTAS DE VENDEDORES (SELLER PANEL)
-// ===================================
-
-let TransactionModel;
-try {
-    TransactionModel = mongoose.model('Transaction');
-} catch {
-    const schema = new mongoose.Schema({
-        userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-        type: { type: String, enum: ['commission', 'withdrawal'], default: 'commission' },
-        amount: { type: Number, required: true },
-        status: { type: String, enum: ['pending', 'completed', 'approved', 'rejected'], default: 'completed' },
-        description: String,
-        orderId: { type: String, default: '' },
-        sourceUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
-        membershipId: { type: mongoose.Schema.Types.ObjectId, ref: 'Membership', default: null },
-        createdAt: { type: Date, default: Date.now }
-    });
-    TransactionModel = mongoose.model('Transaction', schema);
-}
-
-const PaymentModel = require('./models/Payment');
-
-// Estadísticas del vendedor
 app.get('/api/seller/stats', authMiddleware, sellerMiddleware, async (req, res) => {
     try {
-        const seller = await User.findById(req.user.id);
+        const seller = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!seller) return res.status(404).json({ success: false, message: 'Vendedor no encontrado' });
 
-        const count = await User.countDocuments({ referredBy: seller._id, role: 'user' });
-        const { sales } = await getAccountSales(User, PaymentModel, Membership, [seller._id]);
-        const buyersCount = new Set(sales.map(s => s.clientId)).size;
-        
+        const referralsCount = await prisma.user.count({ where: { referredById: seller.id, role: 'user' } });
+        const { sales } = await getAccountSales([seller.id]);
+        const buyersCount = new Set(sales.map((s) => s.clientId)).size;
+
         res.json({
             success: true,
             stats: {
@@ -1673,60 +1560,53 @@ app.get('/api/seller/stats', authMiddleware, sellerMiddleware, async (req, res) 
                 lastName: seller.lastName || '',
                 email: seller.email,
                 code: seller.sellerCode,
-                balance: seller.sellerBalance || 0,
-                commission: seller.sellerCommission || 10,
-                referralsCount: count,
+                balance: Number(seller.sellerBalance || 0),
+                commission: Number(seller.sellerCommission || 10),
+                referralsCount,
                 buyersCount
             }
         });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error' });
     }
 });
 
-// Información fiscal (TAX) de vendedor y director
-function sendTax(handler) {
-    return async (req, res) => {
-        try {
-            const user = await User.findById(req.user.id);
-            const result = await handler(user, req);
-            res.setHeader('Cache-Control', 'no-store');
-            if (result.pdf) {
-                res.setHeader('Content-Type', 'application/pdf');
-                res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
-                return res.send(result.pdf);
-            }
-            res.status(result.status).json(result.body);
-        } catch (error) {
-            // No se registra el cuerpo de la petición: contiene datos fiscales
-            console.error('[TAX] Error:', error.message);
-            res.status(500).json({ success: false, message: 'Error con la información fiscal' });
+const sendTax = (fn) => async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        const result = await fn(user, req);
+        if (result.pdf) {
+            res.setHeader('Content-Type', 'application/pdf');
+            res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+            return res.send(result.pdf);
         }
-    };
-}
-app.get('/api/seller/tax', authMiddleware, sellerMiddleware,
-    sendTax(user => getTaxStatus(TaxProfile, LegalDocument, user)));
-app.post('/api/seller/tax', authMiddleware, sellerMiddleware,
-    sendTax((user, req) => submitTaxProfile(TaxProfile, LegalDocument, user, req.body, { ip: clientIp(req) })));
-app.get('/api/seller/tax/constancia', authMiddleware, sellerMiddleware,
-    sendTax(user => getTaxConstancy(TaxProfile, user)));
+        return res.status(result.status).json(result.body);
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error', error: error.message });
+    }
+};
+app.get('/api/seller/tax', authMiddleware, sellerMiddleware, sendTax((user) => getTaxStatus(user)));
+app.post('/api/seller/tax', authMiddleware, sellerMiddleware, sendTax((user, req) => submitTaxProfile(user, req.body, { ip: taxClientIp(req) })));
+app.get('/api/seller/tax/constancia', authMiddleware, sellerMiddleware, sendTax((user) => getTaxConstancy(user)));
 
-// Perfil del vendedor
 app.get('/api/seller/profile', authMiddleware, sellerMiddleware, async (req, res) => {
     try {
-        const seller = await User.findById(req.user.id);
+        const seller = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!seller) return res.status(404).json({ success: false, message: 'Vendedor no encontrado' });
 
         let invitedBy = null;
-        if (seller.referredBy) {
-            const inv = await User.findById(seller.referredBy).select('name lastName role').lean();
+        if (seller.referredById) {
+            const inv = await prisma.user.findUnique({
+                where: { id: seller.referredById },
+                select: { name: true, lastName: true, role: true }
+            });
             if (inv) invitedBy = { name: `${inv.name || ''} ${inv.lastName || ''}`.trim(), role: inv.role };
         }
 
         res.json({
             success: true,
             profile: {
-                id: seller._id,
+                id: seller.id,
                 name: seller.name || '',
                 lastName: seller.lastName || '',
                 email: seller.email,
@@ -1745,127 +1625,142 @@ app.get('/api/seller/profile', authMiddleware, sellerMiddleware, async (req, res
             }
         });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error' });
     }
 });
 
-app.put('/api/seller/profile', authMiddleware, sellerMiddleware, async (req, res) => {
-    // Punto 12: Mi perfil es de solo consulta
+app.put('/api/seller/profile', authMiddleware, sellerMiddleware, (req, res) => {
     res.status(403).json({ success: false, message: 'Tus datos personales son de solo consulta. Para modificarlos, contacta con la empresa.' });
 });
 
-// Lista de referidos del vendedor
+app.put('/api/seller/password', authMiddleware, sellerMiddleware, async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body || {};
+        if (!currentPassword || !newPassword) {
+            return res.status(400).json({ success: false, message: 'Debes ingresar tu contraseña actual y la nueva contraseña.' });
+        }
+        if (typeof newPassword !== 'string' || newPassword.length < 6) {
+            return res.status(400).json({ success: false, message: 'La nueva contraseña debe tener al menos 6 caracteres.' });
+        }
+        const seller = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!seller) return res.status(404).json({ success: false, message: 'Vendedor no encontrado.' });
+        const ok = seller.passwordHash && await bcrypt.compare(currentPassword, seller.passwordHash);
+        if (!ok) {
+            return res.status(400).json({ success: false, message: 'La contraseña actual es incorrecta.' });
+        }
+        const passwordHash = await bcrypt.hash(newPassword, 12);
+        await prisma.user.update({ where: { id: seller.id }, data: { passwordHash } });
+        await revokeAllSessions(seller.id, req.user.jti);
+        res.json({ success: true, message: 'Contraseña actualizada exitosamente.' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al actualizar contraseña.' });
+    }
+});
+
 app.get('/api/seller/referrals', authMiddleware, sellerMiddleware, async (req, res) => {
     try {
-        const referrals = await getOwnClients(User, PaymentModel, Membership, req.user.id);
-        res.json({ success: true, referrals });
+        res.json({ success: true, referrals: await getOwnClients(req.user.id) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error' });
     }
 });
 
-// Resumen mensual de ventas del vendedor
 app.get('/api/seller/monthly-summary', authMiddleware, sellerMiddleware, async (req, res) => {
     try {
-        const r = await getPersonalMonthlySales(User, PaymentModel, Membership, req.user.id, req.query.year, req.query.month);
+        const r = await getPersonalMonthlySales(req.user.id, req.query.year, req.query.month);
         res.json({ success: true, ...r });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error' });
     }
 });
 
-// Transacciones del vendedor
 app.get('/api/seller/transactions', authMiddleware, sellerMiddleware, async (req, res) => {
     try {
-        const transactions = await TransactionModel.find({ userId: req.user.id }).sort({ createdAt: -1 });
-        res.json({ success: true, transactions });
+        const list = await prisma.transaction.findMany({
+            where: { userId: req.user.id },
+            orderBy: { createdAt: 'desc' }
+        });
+        res.json({ success: true, transactions: list.map(serializeTransaction) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error' });
     }
 });
 
-// Solicitar retiro
-app.post('/api/seller/withdraw', authMiddleware, sellerMiddleware, async (req, res) => {
-    // Punto 12: apartado preparado; las solicitudes, comisiones y reglas de pago se implementarán posteriormente
-    res.status(501).json({ success: false, message: 'Las solicitudes de retiro se habilitarán en la próxima fase de comisiones y retiros.' });
+app.post('/api/seller/withdraw', authMiddleware, sellerMiddleware, (req, res) => {
+    res.status(501).json({ success: false, message: 'Solicitudes de retiro próximamente disponibles.' });
 });
 
-// ===================================
-// RUTAS DE ADMINISTRACIÓN DE VENDEDORES
-// ===================================
-
-// Obtener todos los vendedores
 app.get('/api/admin/vendedores', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const vendedores = await User.find({ role: 'vendedor' }).select('-password').sort({ createdAt: -1 });
-        res.json({ success: true, vendedores });
-    } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
-    }
-});
-
-// Crear un vendedor
-app.post('/api/admin/vendedores', authMiddleware, adminMiddleware, async (req, res) => {
-    // Punto 9: los vendedores solo se registran con el enlace de la empresa o de un director
-    return res.status(403).json({ success: false, message: 'La creación manual de vendedores está deshabilitada. Deben registrarse mediante el enlace de invitación oficial.' });
-    try {
-        const { name, email, password, sellerCode } = req.body;
-        
-        if (!name || !email || !password || !sellerCode) {
-            return res.status(400).json({ success: false, message: 'Todos los campos son requeridos' });
-        }
-
-        const existing = await User.findOne({ email: email.toLowerCase() });
-        if (existing) return res.status(400).json({ success: false, message: 'El correo ya existe' });
-
-        const existingCode = await User.findOne({ sellerCode });
-        if (existingCode) return res.status(400).json({ success: false, message: 'El código de vendedor ya está en uso' });
-
-        // Texto plano: el hook pre('save') de User la cifra
-        const vendedor = new User({
-            name,
-            email: email.toLowerCase(),
-            password,
-            role: 'vendedor',
-            sellerCode
+        const list = await prisma.user.findMany({
+            where: { role: { in: ['vendedor', 'director'] } },
+            orderBy: { createdAt: 'desc' }
         });
-
-        await vendedor.save();
-        res.json({ success: true, vendedor: { id: vendedor._id, name: vendedor.name, email: vendedor.email, sellerCode: vendedor.sellerCode } });
+        res.json({ success: true, vendedores: list.map(serializeUser) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error creando vendedor', error: error.message });
+        res.status(500).json({ success: false, message: 'Error' });
     }
 });
 
-// Eliminar/Desactivar vendedor
+app.post('/api/admin/vendedores', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const { name, lastName, email, password, sellerCommission } = req.body || {};
+        if (!name || !email || !password) return res.status(400).json({ success: false, message: 'Nombre, email y contraseña requeridos' });
+        const normalizedEmail = String(email).toLowerCase().trim();
+        const exists = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+        if (exists) return res.status(409).json({ success: false, message: 'El email ya está registrado' });
+        const relation = await companyRelation('vendedor');
+        const passwordHash = await bcrypt.hash(String(password), 12);
+        const vendedor = await prisma.user.create({
+            data: {
+                name: String(name).trim(),
+                lastName: lastName ? String(lastName).trim() : null,
+                email: normalizedEmail,
+                passwordHash,
+                role: 'vendedor',
+                sellerCode: await generateUniqueCode('TB'),
+                sellerCommission: Number(sellerCommission ?? 10),
+                ...relation
+            }
+        });
+        res.status(201).json({ success: true, vendedor: serializeUser(vendedor) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error creando vendedor' });
+    }
+});
+
 app.delete('/api/admin/vendedores/:id', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const user = await User.findById(req.params.id);
-        if (!user || user.role !== 'vendedor') return res.status(404).json({ success: false, message: 'Vendedor no encontrado' });
-        
-        await User.findByIdAndDelete(req.params.id);
+        if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        await prisma.user.delete({ where: { id: req.params.id } });
         res.json({ success: true, message: 'Vendedor eliminado' });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error', error: error.message });
+        res.status(500).json({ success: false, message: 'Error eliminando vendedor' });
     }
 });
 
-app.listen(PORT, () => {
-    console.log(`
-╔═══════════════════════════════════════════════════════╗
-║                                                       ║
-║   🚀 IATIBET ZUREON - Plataforma de Cursos          ║
-║                                                       ║
-║   Servidor corriendo en:                             ║
-║   📍 http://localhost:${PORT}                         ║
-║                                                       ║
-║   🔐 Login: http://localhost:${PORT}/login            ║
-║   📋 Register: http://localhost:${PORT}/register      ║
-║   💎 Membresías: http://localhost:${PORT}/membresia   ║
-║   🔧 Admin: http://localhost:${PORT}/admin            ║
-║                                                       ║
-║   Panel Admin: http://localhost:${PORT}/admin-login  ║
-║                                                       ║
-╚═══════════════════════════════════════════════════════╝
-    `);
-});
+// ── Rutas de páginas HTML ──────────────────────────────────────
+const publicDir = path.join(__dirname, 'public');
+app.get('/', (req, res) => res.sendFile(path.join(publicDir, 'index.html')));
+app.get('/login', (req, res) => res.sendFile(path.join(publicDir, 'login.html')));
+app.get('/register', (req, res) => res.sendFile(path.join(publicDir, 'register.html')));
+app.get('/membresia', (req, res) => res.sendFile(path.join(publicDir, 'membresia.html')));
+app.get('/membresias', (req, res) => res.sendFile(path.join(publicDir, 'membresia.html')));
+app.get('/perfil', (req, res) => res.sendFile(path.join(publicDir, 'perfil.html')));
+app.get('/admin-login', (req, res) => res.sendFile(path.join(publicDir, 'admin-login.html')));
+app.get('/vendedor-login', (req, res) => res.sendFile(path.join(publicDir, 'vendedor-login.html')));
+app.get('/registro/vendedor', (req, res) => res.sendFile(path.join(publicDir, 'registro-vendedor.html')));
+app.get('/curso/:id', (req, res) => res.sendFile(path.join(publicDir, 'curso.html')));
+app.get('/admin', (req, res) => res.sendFile(path.join(publicDir, 'admin.html')));
+app.get('/admin/content/:id', (req, res) => res.sendFile(path.join(publicDir, 'content-manager.html')));
+app.get('/vendedor', (req, res) => res.sendFile(path.join(publicDir, 'vendedor.html')));
+app.get('/director', (req, res) => res.sendFile(path.join(publicDir, 'vendedor.html')));
+app.get('/registro/director', (req, res) => res.sendFile(path.join(publicDir, 'registro-director.html')));
+
+if (require.main === module) {
+    app.listen(PORT, () => {
+        logger.info('server_started', { port: Number(PORT), database: 'postgresql', maxConcurrentSessions: MAX_CONCURRENT_SESSIONS });
+    });
+}
+
+module.exports = app;
