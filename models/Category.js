@@ -17,9 +17,9 @@ const categorySchema = new mongoose.Schema({
     }
 });
 
-categorySchema.pre('save', function(next) {
+// Mongoose 9: los hooks asíncronos o sin "next" no reciben ese parámetro
+categorySchema.pre('save', function() {
     this.updatedAt = Date.now();
-    next();
 });
 
 module.exports = mongoose.model('Category', categorySchema);

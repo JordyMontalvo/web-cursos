@@ -132,7 +132,8 @@ async function run() {
     await expect('director: directores', 200, 'GET', '/api/director/directors', null, director.token);
 
     console.log('\nTextos legales');
-    const keys = ['vendedor_terminos', 'director_terminos', 'cliente_terminos', 'cliente_privacidad'];
+    const keys = ['vendedor_terminos', 'director_terminos', 'cliente_enlace'];
+    const sample = k => k === 'cliente_enlace' ? 'https://example.com/terminos' : `## Nuevo ${k}\n\nTexto de prueba`;
     const readAll = async () => {
         const all = {};
         for (const k of keys) all[k] = (await api('GET', `/api/legal/${k}`)).data.document?.content;
@@ -141,18 +142,23 @@ async function run() {
     let before = await readAll();
     check('vendedor y director conservan su texto original',
         before.vendedor_terminos?.includes('Programa') && before.director_terminos?.includes('Contrato del Director de Ventas'));
-    check('documentos del cliente empiezan sin publicar', before.cliente_terminos === '' && before.cliente_privacidad === '');
+    check('el cliente tiene un único enlace ya puesto',
+        before.cliente_enlace === 'https://iatibet.com/terminos-y-condiciones-y-politica-de-privacidad-iatibet-llc/');
     await expect('admin lista los textos', 200, 'GET', '/api/admin/legal', null, at);
     for (const k of keys) {
-        await expect(`guardar ${k}`, 200, 'PUT', `/api/admin/legal/${k}`, { content: `## Nuevo ${k}\n\nTexto de prueba` }, at);
+        await expect(`guardar ${k}`, 200, 'PUT', `/api/admin/legal/${k}`, { content: sample(k) }, at);
         const after = await readAll();
         check(`  cambia ${k} y no los demás`,
-            keys.every(o => (o === k ? after[o] === `## Nuevo ${k}\n\nTexto de prueba` : after[o] === before[o])));
+            keys.every(o => (o === k ? after[o] === sample(k) : after[o] === before[o])));
         before = after;
     }
     await expect('modificar un texto ya guardado', 200, 'PUT', '/api/admin/legal/vendedor_terminos', { content: 'Segunda versión' }, at);
     check('  se ve la versión modificada', (await readAll()).vendedor_terminos === 'Segunda versión');
     await expect('texto vacío rechazado', 400, 'PUT', '/api/admin/legal/vendedor_terminos', { content: '   ' }, at);
+    for (const bad of ['texto suelto', 'javascript:alert(1)', 'http://example.com']) {
+        await expect(`enlace no válido rechazado (${bad})`, 400, 'PUT', '/api/admin/legal/cliente_enlace', { content: bad }, at);
+    }
+    await expect('los textos antiguos del cliente ya no existen', 404, 'GET', '/api/legal/cliente_terminos');
     await expect('documento inexistente', 404, 'GET', '/api/legal/otro');
     await expect('guardar documento inexistente', 404, 'PUT', '/api/admin/legal/otro', { content: 'x' }, at);
     await expect('guardar texto sin sesión', 401, 'PUT', '/api/admin/legal/vendedor_terminos', { content: 'x' });
@@ -219,6 +225,19 @@ async function run() {
     await expect('administrador no llena TAX', 403, 'GET', '/api/seller/tax', null, at);
     const adminUsers = await api('GET', '/api/admin/users', null, at);
     check('la lista de usuarios no expone datos fiscales', !JSON.stringify(adminUsers.data).includes('FICTICIO'));
+
+    console.log('\nCambio de contraseña desde el perfil');
+    await api('POST', '/api/auth/register-vendedor', person('clave@iatibet.test', { ref: directorMe.user?.sellerCode }));
+    const pw = (await api('POST', '/api/auth/login', { email: 'clave@iatibet.test', password: PASS })).data.token;
+    const NEW_PASS = 'Otra-Clave-456'; // valor ficticio, solo para esta base temporal
+    await expect('contraseña: faltan datos', 400, 'PUT', '/api/seller/password', { currentPassword: PASS }, pw);
+    await expect('contraseña: actual incorrecta', 400, 'PUT', '/api/seller/password', { currentPassword: 'incorrecta', newPassword: NEW_PASS }, pw);
+    await expect('contraseña: nueva demasiado corta', 400, 'PUT', '/api/seller/password', { currentPassword: PASS, newPassword: '123' }, pw);
+    await expect('contraseña: sin sesión', 401, 'PUT', '/api/seller/password', { currentPassword: PASS, newPassword: NEW_PASS });
+    await expect('contraseña: un cliente no puede', 403, 'PUT', '/api/seller/password', { currentPassword: PASS, newPassword: NEW_PASS }, ct);
+    await expect('contraseña: cambio correcto', 200, 'PUT', '/api/seller/password', { currentPassword: PASS, newPassword: NEW_PASS }, pw);
+    await expect('  la clave anterior ya no sirve', 401, 'POST', '/api/auth/login', { email: 'clave@iatibet.test', password: PASS });
+    await expect('  la clave nueva sirve', 200, 'POST', '/api/auth/login', { email: 'clave@iatibet.test', password: NEW_PASS });
 
     console.log('\nPermisos: estas acciones deben rechazarse');
     await expect('admin sin sesión', 401, 'GET', '/api/admin/users');

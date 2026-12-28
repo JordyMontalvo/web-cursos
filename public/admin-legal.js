@@ -5,8 +5,7 @@
 const LEGAL_ADMIN_DOCS = [
     { key: 'vendedor_terminos', title: 'Términos y condiciones del vendedor', where: 'Pop-up del registro de vendedor' },
     { key: 'director_terminos', title: 'Términos y condiciones del director de ventas', where: 'Pop-up del registro de director (incluye el contrato)' },
-    { key: 'cliente_terminos', title: 'Términos y condiciones del cliente final', where: 'Pop-up de aceptación obligatoria al comprar una membresía' },
-    { key: 'cliente_privacidad', title: 'Política de privacidad del cliente final', where: 'Pop-up de aceptación obligatoria al comprar una membresía' },
+    { key: 'cliente_enlace', title: 'Enlace de términos y política de privacidad del cliente final', where: 'Casilla de aceptación al comprar una membresía y registro de cliente', isLink: true },
     { key: 'vendedor_fiscal', title: 'Declaraciones fiscales (TAX) del vendedor', where: 'Formulario fiscal del primer ingreso del vendedor',
         empty: 'Sin publicar: el formulario fiscal no se pedirá a los vendedores hasta que guardes un texto.' },
     { key: 'director_fiscal', title: 'Declaraciones fiscales (TAX) del director de ventas', where: 'Formulario fiscal del primer ingreso del director',
@@ -23,6 +22,7 @@ function legalEl(tag, props = {}, parent) {
 }
 
 function legalStatusText(doc, info) {
+    if (info.isLink && !doc.updatedAt) return 'Enlace original de la plataforma (todavía no lo has modificado).';
     if (doc.updatedAt) return `Último guardado: ${new Date(doc.updatedAt).toLocaleString()}`;
     return doc.content
         ? 'Texto original de la plataforma (todavía no lo has modificado).'
@@ -38,15 +38,21 @@ function buildLegalCard(info, doc, container) {
     legalEl('span', { textContent: `Se muestra en: ${info.where}` }, summary);
 
     const status = legalEl('p', { className: 'legal-status', textContent: legalStatusText(doc, info) }, card);
-    const textarea = legalEl('textarea', {
-        id: `legal-text-${info.key}`, value: doc.content, rows: 16, maxLength: 100000,
-        placeholder: 'Escribe o pega aquí el texto...'
-    }, card);
+    // El cliente final solo tiene un enlace; los demás documentos son texto
+    const textarea = info.isLink
+        ? legalEl('input', {
+            id: `legal-text-${info.key}`, type: 'url', value: doc.content, maxLength: 2000,
+            placeholder: 'https://...'
+        }, card)
+        : legalEl('textarea', {
+            id: `legal-text-${info.key}`, value: doc.content, rows: 16, maxLength: 100000,
+            placeholder: 'Escribe o pega aquí el texto...'
+        }, card);
     textarea.setAttribute('aria-label', info.title);
 
     const actions = legalEl('div', { className: 'legal-actions' }, card);
-    const previewBtn = legalEl('button', { type: 'button', className: 'btn-secondary', textContent: 'Vista previa' }, actions);
-    const saveBtn = legalEl('button', { type: 'button', className: 'btn-primary', textContent: 'Guardar este texto', disabled: true }, actions);
+    const previewBtn = legalEl('button', { type: 'button', className: 'btn-secondary', textContent: info.isLink ? 'Abrir enlace' : 'Vista previa' }, actions);
+    const saveBtn = legalEl('button', { type: 'button', className: 'btn-primary', textContent: info.isLink ? 'Guardar enlace' : 'Guardar este texto', disabled: true }, actions);
     const preview = legalEl('div', { className: 'legal-preview', hidden: true }, card);
 
     textarea.addEventListener('input', () => {
@@ -57,6 +63,11 @@ function buildLegalCard(info, doc, container) {
     });
 
     previewBtn.addEventListener('click', () => {
+        if (info.isLink) {
+            const url = textarea.value.trim();
+            if (url.startsWith('https://')) window.open(url, '_blank', 'noopener');
+            return;
+        }
         preview.hidden = !preview.hidden;
         previewBtn.textContent = preview.hidden ? 'Vista previa' : 'Ocultar vista previa';
         if (!preview.hidden) LegalText.render(preview, textarea.value);
