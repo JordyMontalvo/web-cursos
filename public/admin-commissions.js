@@ -23,7 +23,7 @@ const commUsd = (n) => `$ ${Number(n || 0).toFixed(2)}`;
 const commName = (u) => escapeAdmin(u ? `${u.name} ${u.lastName || ''}`.trim() : 'Desconocido');
 
 function movementState(t) {
-    if (t.type === 'commission') return t.held ? commBadge('En garantía', '#FBBF24') : commBadge('Disponible', '#4FFFB0');
+    if (t.type === 'commission') return t.held ? commBadge('Saldo Pendiente', '#FBBF24') : commBadge('Disponible para Liquidación', '#4FFFB0');
     if (t.type === 'reversal') return commBadge('Descontada', '#FF9BA0');
     return t.status === 'pending' ? commBadge('Solicitado', '#FBBF24') : t.status === 'rejected' ? commBadge('Rechazado', '#FF9BA0') : commBadge('Pagado', '#93C5FD');
 }
@@ -93,6 +93,13 @@ async function processWithdrawal(id, status, amount) {
     }
     loadAccountMovements();
 }
+
+// Historial en tiempo real mientras la pestaña está a la vista
+setInterval(() => {
+    const section = document.getElementById('section-commissions');
+    const accounts = document.getElementById('comsub-accounts');
+    if (section && section.style.display !== 'none' && accounts.style.display !== 'none' && !document.hidden) loadAccountMovements();
+}, 30000);
 
 // ── Bono mensual de liderazgo ───────────────────────────────
 function bonusMonth() {

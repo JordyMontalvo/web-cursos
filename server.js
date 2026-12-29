@@ -1424,7 +1424,7 @@ app.put('/api/admin-users/withdrawals', authMiddleware, adminMiddleware, async (
                 if (!seller.taxProfile) return 'Falta su información fiscal (TAX).';
                 if (!serializePayout(seller)) return 'Falta que registre sus datos de cobro.';
                 const { balance, held } = await getBalance(seller.id, tx);
-                if (Number(trans.amount) > balance - held) return 'El saldo disponible ya no alcanza (hubo un reembolso o hay comisiones en garantía).';
+                if (Number(trans.amount) > balance - held) return 'El saldo disponible ya no alcanza (hubo un reembolso o hay comisiones en Saldo Pendiente).';
                 await tx.user.update({ where: { id: seller.id }, data: { sellerBalance: { decrement: trans.amount } } });
             }
             await tx.transaction.update({ where: { id: trans.id }, data: { status } });
@@ -2228,7 +2228,7 @@ app.post('/api/admin/vendedores/:id/payouts', authMiddleware, adminMiddleware, a
             const after = await tx.user.findUnique({ where: { id: user.id }, select: { sellerBalance: true } });
             return Number(after.sellerBalance || 0);
         });
-        if (balance === null) return res.status(400).json({ success: false, message: 'El monto supera el saldo disponible (revisa lo que está en garantía o ya solicitado).' });
+        if (balance === null) return res.status(400).json({ success: false, message: 'El monto supera el saldo disponible (revisa el Saldo Pendiente y lo ya solicitado).' });
         res.status(201).json({ success: true, balance });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error al registrar el pago' });

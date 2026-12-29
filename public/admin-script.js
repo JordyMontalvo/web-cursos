@@ -1874,7 +1874,7 @@ async function openSellerDetail(id) {
             <h3 style="margin:.5rem 0;">Datos de cobro (Stripe)</h3>${payoutRows}
             <h3 style="margin:1.25rem 0 .5rem;">Datos fiscales</h3>${rows}
             <h3 style="margin:1.25rem 0 .5rem;">Registrar pago de comisiones</h3>
-            <p style="margin-bottom:.75rem;">Disponible para pagar: <strong style="color:#4FFFB0;">$ ${data.available.toFixed(2)}</strong><br><span style="font-size:.8rem;opacity:.75;">Balance $ ${data.balance.toFixed(2)} · En garantía $ ${data.held.toFixed(2)} · Solicitado $ ${data.requested.toFixed(2)}</span></p>
+            <p style="margin-bottom:.75rem;">Disponible para Liquidación: <strong style="color:#4FFFB0;">$ ${data.available.toFixed(2)}</strong><br><span style="font-size:.8rem;opacity:.75;">Balance $ ${data.balance.toFixed(2)} · Saldo Pendiente $ ${data.held.toFixed(2)} · Solicitado $ ${data.requested.toFixed(2)}</span></p>
             <form onsubmit="registerPayout(event,'${id}')">
                 <input id="payoutAmount" type="number" min="0.01" step="0.01" max="${data.available}" required placeholder="Monto pagado (USD)" style="${input}">
                 <input id="payoutMethod" maxlength="80" required placeholder="Método de pago (transferencia, PayPal...)" style="${input}">

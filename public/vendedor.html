@@ -994,7 +994,7 @@
         <!-- ============================================== -->
         <section id="viewRetiros" class="seller-view">
             <div class="seller-link-banner">
-                <div style="font-size:0.85rem; font-weight:700; text-transform:uppercase; color:rgba(255,255,255,0.6);">Disponible para retirar</div>
+                <div style="font-size:0.85rem; font-weight:700; text-transform:uppercase; color:rgba(255,255,255,0.6);">Disponible para Liquidación</div>
                 <h2 id="retiroBalanceDisplay" style="font-size:2.75rem; font-weight:900; color:#34D399; margin:0.25rem 0;">$ 0.00</h2>
                 <p id="retiroDetail" style="font-size:0.85rem; color:rgba(255,255,255,0.7); margin:0 0 1rem;"></p>
                 <form onsubmit="requestWithdrawal(event)" style="display:flex; gap:.75rem; flex-wrap:wrap;">
@@ -1295,7 +1295,7 @@
             loadProfile();
             loadSellerPayout();
             loadLiveMetrics();
-            setInterval(() => { if (!document.hidden) loadLiveMetrics(); }, 30000);
+            setInterval(() => { if (!document.hidden) { loadLiveMetrics(); loadTransactions(); } }, 30000);
         });
 
         // Pestañas dentro de "Mi perfil"
@@ -1608,7 +1608,7 @@
                     tbody.innerHTML = data.transactions.map(t => {
                         const plus = t.type === 'commission';
                         const type = plus ? 'COMISIÓN' : t.type === 'reversal' ? 'REEMBOLSO' : 'RETIRO';
-                        const [state, color] = plus ? (t.held ? ['En garantía', '#FBBF24'] : ['Disponible', '#34D399'])
+                        const [state, color] = plus ? (t.held ? ['Saldo Pendiente', '#FBBF24'] : ['Disponible para Liquidación', '#34D399'])
                             : t.type === 'reversal' ? ['Descontada', '#F87171']
                             : t.status === 'pending' ? ['Solicitado', '#FBBF24']
                             : t.status === 'rejected' ? ['Rechazado', '#F87171'] : ['Pagado', '#60A5FA'];
@@ -1632,7 +1632,7 @@
 
         function showBalance(b) {
             document.getElementById('retiroBalanceDisplay').textContent = `$ ${Number(b.available).toFixed(2)}`;
-            document.getElementById('retiroDetail').textContent = `Balance total $ ${Number(b.balance).toFixed(2)} · En garantía $ ${Number(b.held).toFixed(2)} (se libera a los ${b.holdDays} días del cobro) · Ya solicitado $ ${Number(b.requested).toFixed(2)}`;
+            document.getElementById('retiroDetail').textContent = `Balance total $ ${Number(b.balance).toFixed(2)} · Saldo Pendiente $ ${Number(b.held).toFixed(2)} (se libera a los ${b.holdDays} días del cobro) · Ya solicitado $ ${Number(b.requested).toFixed(2)}`;
             document.getElementById('btnWithdraw').disabled = !(b.available > 0);
         }
 
@@ -1806,7 +1806,7 @@
                 if (!data.success) return;
                 const m = data.metrics;
                 const usd = n => `$ ${Number(n).toFixed(2)}`;
-                const cards = [['Ventas cerradas', `${m.salesCount} · ${usd(m.salesTotal)}`], ['Suscriptores activos', m.activeSubscribers], ['Balance (USD)', usd(m.balance)], ['Disponible', usd(m.available)], ['En garantía', usd(m.held)]];
+                const cards = [['Ventas cerradas', `${m.salesCount} · ${usd(m.salesTotal)}`], ['Suscriptores activos', m.activeSubscribers], ['Balance (USD)', usd(m.balance)], ['Disponible para Liquidación', usd(m.available)], ['Saldo Pendiente', usd(m.held)]];
                 if (isDirector) cards.push(['Comisiones directas', usd(m.directCommissions)], ['Comisiones de equipo', usd(m.teamCommissions)], ['Ventas del equipo', `${m.teamSalesCount} · ${usd(m.teamSalesTotal)}`]);
                 document.getElementById('liveMetrics').innerHTML = cards.map(([label, value]) =>
                     `<div style="background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:1rem;"><div style="font-size:.75rem;color:#E5E7EB;">${label}</div><strong style="font-size:1.25rem;">${value}</strong></div>`).join('');
