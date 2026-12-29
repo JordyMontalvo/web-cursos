@@ -900,7 +900,7 @@ function openCouponModal(id) {
     document.getElementById('couponModalTitle').textContent = id ? 'Editar Cupón' : 'Nuevo Cupón';
     form.reset();
     document.getElementById('couponId').value = id || '';
-    document.getElementById('couponCurrency').value = 'PEN';
+    document.getElementById('couponCurrency').value = 'USD';
     document.getElementById('couponMaxRedemptions').value = 0;
     document.getElementById('couponPerUserLimit').value = 0;
     document.getElementById('couponActive').checked = true;

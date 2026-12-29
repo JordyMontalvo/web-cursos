@@ -129,6 +129,14 @@ async function run() {
     const coupon = await expect('crear cupón', 201, 'POST', '/api/admin/coupons', { code: 'PRUEBA10', type: 'percent', value: 10 }, at);
     await expect('cupón repetido rechazado', 409, 'POST', '/api/admin/coupons', { code: 'PRUEBA10', type: 'percent', value: 10 }, at);
     await expect('cliente valida cupón', 200, 'POST', '/api/coupons/validate', { code: 'prueba10', membershipId: plan?._id }, ct);
+    const guest = await expect('visitante sin cuenta valida cupón', 200, 'POST', '/api/coupons/validate', { code: ' prueba 10 ', membershipId: plan?._id });
+    check('descuento del 10% calculado', guest.pricing && Math.abs(guest.pricing.discount - guest.pricing.original * 0.1) < 0.01);
+    await expect('cupón inexistente rechazado', 404, 'POST', '/api/coupons/validate', { code: 'NOEXISTE', membershipId: plan?._id });
+    const day = 86400000;
+    await expect('crear cupón futuro', 201, 'POST', '/api/admin/coupons', { code: 'FUTURO', type: 'percent', value: 5, startsAt: new Date(Date.now() + day).toISOString() }, at);
+    await expect('cupón aún no vigente', 400, 'POST', '/api/coupons/validate', { code: 'FUTURO', membershipId: plan?._id });
+    await expect('crear cupón en otra moneda', 201, 'POST', '/api/admin/coupons', { code: 'SOLES', type: 'fixed', value: 5, currency: 'XXX' }, at);
+    await expect('cupón en otra moneda rechazado', 400, 'POST', '/api/coupons/validate', { code: 'SOLES', membershipId: plan?._id });
     await expect('borrar cupón', 200, 'DELETE', `/api/admin/coupons/${coupon.coupon?._id}`, null, at);
     const created = await expect('admin crea un cliente', 201, 'POST', '/api/admin/users', person('creado@iatibet.test'), at);
     await expect('admin asigna membresía', 200, 'PUT', `/api/admin/users/${created.user?.id}/membership`, { membershipId: plan?._id }, at);

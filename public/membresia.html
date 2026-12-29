@@ -2512,13 +2512,14 @@
                 const final = formatMoney(p.currency, p.final);
                 const discount = formatMoney(p.currency, p.discount);
 
-                priceEl.innerHTML = `<span style="opacity:.65;text-decoration:line-through;margin-right:.5rem;">${original}</span> <span style="font-weight:900;">${final}</span>`;
+                priceEl.innerHTML = `<span style="opacity:.65;text-decoration:line-through;margin-right:.5rem;white-space:nowrap;">${original}</span> <span style="font-weight:900;white-space:nowrap;">${final}</span>`;
                 feedback.innerHTML = `<span style="color:#4FFFB0;font-weight:800;">Cupón aplicado:</span> ahorras <strong>${discount}</strong>`;
             } catch (err) {
                 appliedCouponCode = '';
                 appliedPricing = null;
                 priceEl.textContent = formatMoney(selectedPlanCurrency, selectedPlanPrice);
-                feedback.innerHTML = `<span style="color:#FF6B70;font-weight:800;">${err.message}</span>`;
+                feedback.innerHTML = '<span style="color:#FF6B70;font-weight:800;"></span>';
+                feedback.firstChild.textContent = err.message;
             }
         }
 
@@ -2531,6 +2532,18 @@
             if (alertEl) { alertEl.style.display = 'none'; alertEl.textContent = ''; }
 
             if (!requireCheckoutAcceptance()) return;
+
+            const typedCoupon = (document.getElementById('couponInput')?.value || '').trim().toUpperCase().replace(/\s+/g, '');
+            if (typedCoupon && typedCoupon !== appliedCouponCode) {
+                await applyCoupon();
+                if (!appliedCouponCode) {
+                    if (alertEl) {
+                        alertEl.textContent = 'Revisa el cupón: no se pudo aplicar. Corrígelo o bórralo para continuar.';
+                        alertEl.style.display = 'block';
+                    }
+                    return;
+                }
+            }
 
             const curToken = localStorage.getItem('authToken');
 

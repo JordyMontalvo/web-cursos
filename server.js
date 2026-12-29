@@ -51,6 +51,7 @@ const {
 } = require('./lib/bunny');
 const mailer = require('./lib/mailer');
 const stripeLib = require('./lib/stripe');
+const { normalizeCouponCode, evaluateCoupon } = require('./lib/coupons');
 const {
     DIRECTOR_CONTRACT_VERSION,
     DOCUMENT_TYPES,
@@ -114,27 +115,6 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // ── Helpers de cupones ─────────────────────────────────────────
-function normalizeCouponCode(code) {
-    return String(code || '').trim().toUpperCase().replace(/\s+/g, '');
-}
-function couponNowInRange(startsAt, endsAt) {
-    const now = Date.now();
-    if (startsAt && now < new Date(startsAt).getTime()) return false;
-    if (endsAt && now > new Date(endsAt).getTime()) return false;
-    return true;
-}
-function computeCouponDiscount({ membershipPrice, membershipCurrency, coupon }) {
-    const price = Number(membershipPrice || 0);
-    if (!coupon || price <= 0) return { original: price, discount: 0, final: price };
-    if (coupon.type === 'percent') {
-        const pct = Math.max(0, Math.min(100, Number(coupon.value || 0)));
-        const discount = Math.min(price, (price * pct) / 100);
-        return { original: price, discount, final: Math.max(0, price - discount) };
-    }
-    if (coupon.currency && coupon.currency !== membershipCurrency) return null;
-    const discount = Math.min(price, Math.max(0, Number(coupon.value || 0)));
-    return { original: price, discount, final: Math.max(0, price - discount) };
-}
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
 async function issuePasswordToken(userId, ttlMs) {
@@ -1145,38 +1125,38 @@ app.delete('/api/admin/coupons/:id', authMiddleware, adminMiddleware, async (req
     }
 });
 
-app.post('/api/coupons/validate', authMiddleware, async (req, res) => {
+// Público: quien compra por primera vez aún no tiene cuenta. Con límite de intentos por IP
+// para que no se puedan adivinar códigos.
+const couponAttempts = new Map();
+function couponRateLimit(req, res, next) {
+    const ip = req.headers['x-real-ip'] || req.socket.remoteAddress || '';
+    const now = Date.now();
+    if (couponAttempts.size > 5000) couponAttempts.clear();
+    let entry = couponAttempts.get(ip);
+    if (!entry || now > entry.until) couponAttempts.set(ip, entry = { count: 0, until: now + 10 * 60 * 1000 });
+    if (++entry.count > 30) return res.status(429).json({ success: false, message: 'Demasiados intentos. Espera unos minutos.' });
+    next();
+}
+
+app.post('/api/coupons/validate', couponRateLimit, async (req, res) => {
     try {
         const { code, membershipId } = req.body || {};
-        const c = normalizeCouponCode(code);
-        if (!c) return res.status(400).json({ success: false, message: 'Ingresa un cupón' });
+        if (!normalizeCouponCode(code)) return res.status(400).json({ success: false, message: 'Ingresa un cupón' });
         if (!membershipId || !isUuid(membershipId)) return res.status(400).json({ success: false, message: 'Plan requerido' });
 
         const membership = await prisma.membership.findUnique({ where: { id: membershipId } });
         if (!membership) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
 
-        const coupon = await prisma.coupon.findUnique({ where: { code: c }, include: { memberships: true } });
-        if (!coupon || !coupon.isActive) return res.status(404).json({ success: false, message: 'Cupón inválido' });
-        if (!couponNowInRange(coupon.startsAt, coupon.endsAt)) return res.status(400).json({ success: false, message: 'Cupón fuera de fecha' });
-        if (coupon.maxRedemptions > 0 && coupon.redeemedCount >= coupon.maxRedemptions) {
-            return res.status(400).json({ success: false, message: 'Cupón agotado' });
-        }
-        if (coupon.memberships.length && !coupon.memberships.some((m) => m.membershipId === membershipId)) {
-            return res.status(400).json({ success: false, message: 'Cupón no aplica a este plan' });
-        }
-        if (coupon.perUserLimit > 0) {
-            const used = await prisma.couponRedemption.count({
-                where: { couponId: coupon.id, userId: req.user.id, membershipId }
-            });
-            if (used >= coupon.perUserLimit) return res.status(400).json({ success: false, message: 'Límite de uso alcanzado' });
-        }
+        let userId = null;
+        try {
+            const token = String(req.headers.authorization || '').replace(/^Bearer /, '');
+            if (token) userId = jwt.verify(token, JWT_SECRET).id || null;
+        } catch (_) { /* sesión vencida: se valida como visitante */ }
+        if (userId && !isUuid(userId)) userId = null;
 
-        const calc = computeCouponDiscount({
-            membershipPrice: Number(membership.price),
-            membershipCurrency: membership.currency,
-            coupon: { ...coupon, value: Number(coupon.value) }
-        });
-        if (!calc) return res.status(400).json({ success: false, message: 'Cupón no compatible con la moneda' });
+        const result = await evaluateCoupon({ code, membership, userId });
+        if (!result.ok) return res.status(result.status).json({ success: false, message: result.message });
+        const { coupon, calc } = result;
 
         res.json({
             success: true,
