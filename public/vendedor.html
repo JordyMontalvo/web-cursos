@@ -717,12 +717,12 @@
                     <button class="btn-purple-copy" onclick="copyInputValue('inviteSellerLinkInput', this)">Copiar</button>
                 </div>
             </div>
-            <div class="seller-link-banner director-only">
-                <h3>Recomendar directores</h3>
-                <div class="banner-input-row">
-                    <input type="text" id="inviteDirectorLinkInput" readonly value="Cargando enlace...">
-                    <button class="btn-purple-copy" onclick="copyInputValue('inviteDirectorLinkInput', this)">Copiar</button>
-                </div>
+
+            <!-- Métricas en vivo (se actualizan solas) -->
+            <div id="liveMetrics" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.75rem;margin-top:1.5rem;"></div>
+            <div class="director-only" style="margin-top:1.5rem;">
+                <h3 style="font-size:1rem;margin:0 0 .5rem;">Actividad de tu red</h3>
+                <ul id="liveActivity" style="list-style:none;padding:0;margin:0;font-size:.875rem;"></ul>
             </div>
 
             <!-- Cards Grid: Mis clientes, Resumen mensual, Retiros, Mi perfil -->
@@ -1323,6 +1323,8 @@
             loadTransactions();
             loadProfile();
             loadSellerPayout();
+            loadLiveMetrics();
+            setInterval(() => { if (!document.hidden) loadLiveMetrics(); }, 30000);
         });
 
         // Pestañas dentro de "Mi perfil"
@@ -1405,12 +1407,11 @@
                     currentSeller = data.stats;
                     const code = currentSeller.code || '';
 
-                    // Referral selling link: [dominio]/membresias?ref=TB...
-                    const sellingUrl = `${PUBLIC_SITE_URL}/membresias?ref=${code}`;
+                    // Referral selling link: [dominio]/membresia?ref=TB...
+                    const sellingUrl = `${PUBLIC_SITE_URL}/membresia?ref=${code}`;
                     document.getElementById('sellerLinkInput').value = sellingUrl;
                     if (isDirector) {
                         document.getElementById('inviteSellerLinkInput').value = `${PUBLIC_SITE_URL}/registro/vendedor?ref=${code}`;
-                        document.getElementById('inviteDirectorLinkInput').value = `${PUBLIC_SITE_URL}/registro/director?ref=${code}`;
                     }
                     document.getElementById('retiroBalanceDisplay').textContent = `$ ${(currentSeller.balance || 0).toFixed(2)}`;
 
@@ -1803,6 +1804,27 @@
 
         function authHeaders(extra = {}) {
             return { ...extra, Authorization: `Bearer ${localStorage.getItem('authToken')}` };
+        }
+
+        // ── Métricas en vivo ─────────────────────────────────────────
+        async function loadLiveMetrics() {
+            try {
+                const res = await fetch(apiUrl('/api/seller/metrics'), { headers: authHeaders() });
+                const data = await res.json();
+                if (!data.success) return;
+                const m = data.metrics;
+                const usd = n => `$ ${Number(n).toFixed(2)}`;
+                const cards = [['Ventas cerradas', `${m.salesCount} · ${usd(m.salesTotal)}`], ['Suscriptores activos', m.activeSubscribers], ['Balance (USD)', usd(m.balance)]];
+                if (isDirector) cards.push(['Comisiones directas', usd(m.directCommissions)], ['Comisiones de equipo', usd(m.teamCommissions)], ['Ventas del equipo', `${m.teamSalesCount} · ${usd(m.teamSalesTotal)}`]);
+                document.getElementById('liveMetrics').innerHTML = cards.map(([label, value]) =>
+                    `<div style="background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:1rem;"><div style="font-size:.75rem;color:#E5E7EB;">${label}</div><strong style="font-size:1.25rem;">${value}</strong></div>`).join('');
+                if (isDirector) {
+                    document.getElementById('liveActivity').innerHTML = m.activity.map(a =>
+                        `<li style="padding:.4rem 0;border-bottom:1px solid rgba(255,255,255,.1);">${new Date(a.date).toLocaleDateString('es-PE')} · ${escapeHtml(a.seller)} · ${escapeHtml(a.plan)} · <strong>${usd(a.amount)}</strong></li>`).join('')
+                        || '<li style="color:#E5E7EB;">Todavía no hay ventas.</li>';
+                }
+                document.getElementById('retiroBalanceDisplay').textContent = usd(m.balance);
+            } catch { /* se reintenta en la próxima actualización */ }
         }
 
         // ── Datos de cobro ───────────────────────────────────────────

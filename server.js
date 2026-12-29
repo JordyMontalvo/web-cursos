@@ -69,6 +69,7 @@ const {
     getOwnClients,
     getPersonalMonthlySales
 } = require('./lib/salesAccounts');
+const { getPanelMetrics, getCompanyMetrics, creditLeadershipBonus } = require('./lib/salesMetrics');
 const { getLegalDocument, listLegalDocuments, saveLegalDocument } = require('./lib/legalDocs');
 const { getTaxStatus, submitTaxProfile, getTaxConstancy, clientIp: taxClientIp } = require('./lib/taxProfiles');
 
@@ -1744,6 +1745,10 @@ app.get('/api/episodes/:episodeId/play', authMiddleware, async (req, res) => {
         const user = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
 
+        // Las cuentas comerciales solo gestionan ventas: no reproducen contenido
+        if (['vendedor', 'director'].includes(user.role)) {
+            return res.status(403).json({ success: false, code: 'SALES_ACCOUNT', message: 'Las cuentas de vendedor y director no tienen acceso al catálogo.' });
+        }
         const hasAccess = user.role === 'admin' || userHasActiveMembership(user);
         if (!hasAccess) {
             return res.status(403).json({
@@ -2006,6 +2011,59 @@ function serializePayout(user) {
     if (!user.payoutEmail) return null;
     return { name: user.payoutName, country: user.payoutCountry, email: user.payoutEmail, updatedAt: user.payoutUpdatedAt };
 }
+
+app.get('/api/seller/metrics', authMiddleware, sellerMiddleware, async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        res.json({ success: true, metrics: await getPanelMetrics(user) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener las métricas.' });
+    }
+});
+
+app.get('/api/admin/metrics', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        res.json({ success: true, metrics: await getCompanyMetrics(req.query.year, req.query.month) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener las métricas.' });
+    }
+});
+
+app.post('/api/admin/metrics/bonus', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const result = await creditLeadershipBonus(req.body?.directorId, req.body?.year, req.body?.month);
+        if (result.error) return res.status(400).json({ success: false, message: result.error });
+        res.status(201).json({ success: true, amount: result.amount });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al acreditar el bono.' });
+    }
+});
+
+// «Invitado por / Pertenece a» de un director: otro director o la empresa
+app.put('/api/admin/directores/:id/mentor', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const director = await findSalesAccount(req.params.id);
+        if (director?.role !== 'director') return res.status(404).json({ success: false, message: 'Director no encontrado.' });
+        let mentor = null;
+        if (req.body?.mentorId) {
+            mentor = await findSalesAccount(req.body.mentorId);
+            if (mentor?.role !== 'director' || mentor.id === director.id) {
+                return res.status(400).json({ success: false, message: 'Elige otro director.' });
+            }
+            if (mentor.referredById === director.id) {
+                return res.status(400).json({ success: false, message: 'Ese director fue recomendado por este: no pueden recomendarse entre sí.' });
+            }
+        }
+        const owner = mentor || await prisma.user.findFirst({ where: { role: 'admin' }, select: { id: true, role: true } });
+        await prisma.user.update({
+            where: { id: director.id },
+            data: { referredById: owner.id, invitedByRole: owner.role, teamDirectorId: mentor ? mentor.id : null }
+        });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al guardar.' });
+    }
+});
 
 app.get('/api/seller/payout', authMiddleware, sellerMiddleware, async (req, res) => {
     try {

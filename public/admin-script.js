@@ -767,7 +767,7 @@ let selectedUserIdForDetails = null;
 
 function switchTab(tab) {
     activeTab = tab;
-    ['courses', 'memberships', 'banners', 'users', 'logo', 'categories', 'commissions', 'coupons', 'landing', 'legal'].forEach(t => {
+    ['courses', 'memberships', 'banners', 'users', 'logo', 'categories', 'commissions', 'coupons', 'landing', 'legal', 'metrics'].forEach(t => {
         const section = document.getElementById(`section-${t}`);
         if (section) section.style.display = t === tab ? '' : 'none';
 
@@ -787,6 +787,7 @@ function switchTab(tab) {
     if (tab === 'categories') loadCategories();
     if (tab === 'landing') loadLandingConfig();
     if (tab === 'legal') loadLegalDocs();
+    if (tab === 'metrics') loadMetrics();
 
     if (tab === 'banners' || tab === 'logo') {
         // Solo cargamos settings la primera vez, luego se preserva el estado local
@@ -1468,7 +1469,7 @@ function getCompanyCode() {
 }
 
 function getCompanyDirectSaleUrl() {
-    return `${PUBLIC_SITE_URL}/membresias?ref=${getCompanyCode()}`;
+    return `${PUBLIC_SITE_URL}/membresia?ref=${getCompanyCode()}`;
 }
 
 function getSellerInviteUrl() {

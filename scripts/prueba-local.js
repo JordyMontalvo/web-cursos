@@ -338,6 +338,29 @@ async function run() {
     const list = await api('GET', '/api/admin/users', null, at);
     check('la lista general no expone datos de cobro', !JSON.stringify(list.data).includes('cobro2@'));
 
+    console.log('\nRoles, métricas y bono de liderazgo');
+    const mkDirector = (email, extra = {}) => db.user.create({ data: { name: 'Lider', email, role: 'director', sellerCode: email.slice(0, 8).toUpperCase(), ...extra } });
+    const mentor = await mkDirector('mentor01@iatibet.test');
+    const junior = await mkDirector('junior01@iatibet.test');
+    const grandchild = await mkDirector('nieto001@iatibet.test', { referredById: junior.id });
+    const buyer = await db.user.create({ data: { name: 'Comprador', email: 'comprador-bono@iatibet.test', referredById: junior.id } });
+    const past = new Date(); past.setMonth(past.getMonth() - 1, 15);
+    await db.payment.create({ data: { userId: buyer.id, salesOwnerId: junior.id, amountCents: 20000, status: 'paid', createdAt: past } });
+    const setMentor = (id) => `/api/admin/directores/${id}/mentor`;
+    await expect('vincular director recomendado', 200, 'PUT', setMentor(junior.id), { mentorId: mentor.id }, at);
+    await expect('no pueden recomendarse entre sí', 400, 'PUT', setMentor(mentor.id), { mentorId: junior.id }, at);
+    await expect('un cliente no ve las métricas', 403, 'GET', '/api/admin/metrics', null, ct);
+    const q = { year: past.getFullYear(), month: past.getMonth() + 1 };
+    const month = await expect('métricas de la empresa', 200, 'GET', `/api/admin/metrics?year=${q.year}&month=${q.month}`, null, at);
+    const bonusRow = month.metrics?.bonuses?.find((b) => b.directorId === junior.id);
+    check('el bono es el 2 % de la red', bonusRow?.bonus === 4, bonusRow);
+    check('sin segundo nivel', !month.metrics.bonuses.some((b) => b.directorId === grandchild.id && b.mentorName === 'Lider' && b.bonus > 0));
+    const now = new Date();
+    await expect('el mes en curso no se acredita', 400, 'POST', '/api/admin/metrics/bonus', { directorId: junior.id, year: now.getFullYear(), month: now.getMonth() + 1 }, at);
+    await expect('acreditar el bono', 201, 'POST', '/api/admin/metrics/bonus', { directorId: junior.id, ...q }, at);
+    await expect('no se acredita dos veces', 400, 'POST', '/api/admin/metrics/bonus', { directorId: junior.id, ...q }, at);
+    check('el balance del mentor sube', Number((await db.user.findUnique({ where: { id: mentor.id } })).sellerBalance) === 4);
+
     console.log('\nPermisos: estas acciones deben rechazarse');
     await expect('admin sin sesión', 401, 'GET', '/api/admin/users');
     await expect('cliente en panel admin', 403, 'GET', '/api/admin/users', null, ct);

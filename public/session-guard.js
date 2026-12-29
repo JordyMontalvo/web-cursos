@@ -35,6 +35,18 @@
         return false;
     }
 
+    // Vendedores y directores no usan el catálogo: van a su panel
+    function redirectSalesAccount() {
+        try {
+            const user = JSON.parse(localStorage.getItem('authUser') || 'null');
+            const catalog = /^\/($|index\.html|serie(\/|\.html|$)|curso(\/|\.html|$))/.test(window.location.pathname);
+            if (catalog && localStorage.getItem('authToken') && (user?.role === 'vendedor' || user?.role === 'director')) {
+                window.location.replace(user.role === 'director' ? '/director' : '/vendedor');
+            }
+        } catch { /* ignore */ }
+    }
+    redirectSalesAccount();
+
     // Purgar inmediatamente sesiones heredadas (MongoDB ObjectId sin jti o expiradas)
     purgeInvalidSession();
 
