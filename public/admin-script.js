@@ -1286,6 +1286,7 @@ function openMembershipModal(id) {
         }
 
         document.getElementById('membButtonText').value = plan.buttonText || '';
+        document.getElementById('membStreams').value = plan.maxConcurrentStreams || 3;
         document.getElementById('membColor').value = plan.color || '#7C3AED';
         document.getElementById('membButtonColor').value = plan.buttonColor || plan.color || '#7C3AED';
         document.getElementById('membActive').checked = plan.isActive;
@@ -1348,6 +1349,7 @@ async function saveMembership(e) {
         color: document.getElementById('membColor').value,
         buttonColor: document.getElementById('membButtonColor').value,
         buttonText: document.getElementById('membButtonText').value,
+        maxConcurrentStreams: Number(document.getElementById('membStreams').value) || 3,
         isActive: document.getElementById('membActive').checked,
         features
     };

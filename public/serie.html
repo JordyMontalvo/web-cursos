@@ -682,6 +682,7 @@
 
     <script src="/config.js"></script>
     <script src="/session-guard.js"></script>
+    <script src="/stream-player.js"></script>
     <script src="/script.js"></script>
     <script>
         let course = null;
@@ -879,6 +880,8 @@
             // Actualizar video (Bunny Stream firmado desde backend o video legacy)
             const videoContainer = document.getElementById('courseHero');
             const epId = ep._id || ep.id;
+            let resume = 0;
+            StreamGuard.detach();
             if (ep.hasBunnyVideo && epId) {
                 videoContainer.innerHTML = `<div style="padding:3rem;text-align:center;color:rgba(255,255,255,0.6);">Cargando reproductor seguro...</div>`;
                 try {
@@ -887,6 +890,8 @@
                         headers: token ? { 'Authorization': 'Bearer ' + token } : {}
                     });
                     const data = await res.json();
+                    if (data.code === 'MAX_STREAMS_REACHED') StreamGuard.showLimit(data.message, () => playEpisode(idx));
+                    resume = data.resumeSeconds || 0;
                     if (!res.ok || !data.success) {
                         const msg = data.message || 'No tienes acceso a este episodio.';
                         videoContainer.innerHTML = `<div style="padding:3rem;text-align:center;color:#fca5a5;">${msg}</div>`;
@@ -927,6 +932,9 @@
             } else {
                 videoContainer.innerHTML = `<div style="padding:3rem;text-align:center;color:rgba(255,255,255,0.4);">Video no disponible para este episodio.</div>`;
             }
+
+            const frame = videoContainer.querySelector('iframe');
+            if (frame) StreamGuard.attach(frame, { episodeId: epId, resume, retry: () => playEpisode(idx) });
 
             // Actualizar UI
             document.querySelectorAll('.ep-item').forEach(el => el.classList.remove('active'));

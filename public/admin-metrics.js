@@ -25,6 +25,7 @@ function renderMetrics(m) {
         ['Ventas del mes', `${usd(t.monthSalesTotal)} · ${t.monthSalesCount}`],
         ['Ventas totales', `${usd(t.salesTotal)} · ${t.salesCount}`],
         ['Suscriptores activos', t.activeSubscribers],
+        ['Vieron episodios (7 días)', m.viewers7d],
         ['Bono 2 % por acreditar', usd(t.projectedBonus)]
     ].map(([label, value]) => `<div style="background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:1rem;">
         <div style="font-size:.75rem;color:#E5E7EB;">${label}</div><strong style="font-size:1.3rem;color:#4FFFB0;">${value}</strong></div>`).join('');

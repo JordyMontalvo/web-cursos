@@ -270,8 +270,16 @@
 
   <script>
     // ── Continuar donde lo dejaste ──────────────────────────────────
-    (function() {
+    (async function() {
       try {
+        const token = localStorage.getItem('authToken');
+        if (token) {
+          try {
+            await configReady;
+            const data = await (await fetch(apiUrl('/api/auth/watch-history'), { headers: { Authorization: `Bearer ${token}` } })).json();
+            if (data.last) localStorage.setItem('lastPlayedCourse', JSON.stringify(data.last));
+          } catch { /* se usa lo guardado en este equipo */ }
+        }
         const last = JSON.parse(localStorage.getItem('lastPlayedCourse') || 'null');
         if (!last || !last.courseId) return;
         const section = document.getElementById('continueSection');

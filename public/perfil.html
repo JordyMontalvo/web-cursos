@@ -418,14 +418,15 @@
 
                     <div class="panel-card" style="margin-top:1.5rem;">
                         <div class="panel-header">
-                            <h2 class="panel-title">Dispositivos conectados (máx. 3)</h2>
+                            <h2 class="panel-title">Dispositivos conectados</h2>
                         </div>
                         <p style="font-size:0.85rem; opacity:0.7; margin:0 0 1rem;">
-                            Tu cuenta permite hasta 3 sesiones simultáneas. Cierra cualquier dispositivo que no reconozcas.
+                            Se pueden reproducir series en hasta 3 pantallas a la vez. Cierra cualquier dispositivo que no reconozcas.
                         </p>
                         <div id="activeSessionsList" style="display:flex; flex-direction:column; gap:0.65rem;">
                             <div style="opacity:0.5; font-size:0.85rem;">Cargando sesiones activas...</div>
                         </div>
+                        <button type="button" onclick="revokeAllDevices()" style="margin-top:1rem; background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.4); color:#FCA5A5; padding:0.7rem 1.1rem; border-radius:10px; cursor:pointer; font-weight:700; font-family:inherit;">Cerrar sesión en todos los dispositivos</button>
                     </div>
                 </div>
 
@@ -567,7 +568,12 @@
             });
         }
 
-        function loadContinueWatching() {
+        async function loadContinueWatching() {
+            try {
+                const res = await fetch(apiUrl('/api/auth/watch-history'), { headers: { 'Authorization': `Bearer ${localStorage.getItem('authToken')}` } });
+                const data = await res.json();
+                if (data.last) localStorage.setItem('lastPlayedCourse', JSON.stringify(data.last));
+            } catch { /* se usa lo guardado en este equipo */ }
             const container = document.getElementById('continueContainer');
             try {
                 const last = JSON.parse(localStorage.getItem('lastPlayedCourse') || 'null');
@@ -685,6 +691,20 @@
                 `).join('');
             } catch {
                 container.innerHTML = `<div style="opacity:0.6; font-size:0.85rem;">Error de conexión cargando sesiones.</div>`;
+            }
+        }
+
+        async function revokeAllDevices() {
+            if (!confirm('Se cerrará tu sesión en todos los dispositivos, incluido este. ¿Continuar?')) return;
+            try {
+                const res = await fetch(apiUrl('/api/auth/sessions'), { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } });
+                const data = await res.json();
+                if (!data.success) return showToast(data.message || 'No se pudo cerrar', 'error');
+                localStorage.removeItem('authToken');
+                localStorage.removeItem('authUser');
+                window.location.href = '/login';
+            } catch {
+                showToast('Error cerrando sesiones', 'error');
             }
         }
 

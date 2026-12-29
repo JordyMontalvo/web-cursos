@@ -55,6 +55,7 @@ model User {
   canEdit                  Boolean   @default(true) @map("can_edit")
   createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  watchHistory WatchHistory[]
 
   referredBy        User?              @relation("UserReferrals", fields: [referredById], references: [id], onDelete: SetNull)
   referrals         User[]             @relation("UserReferrals")
@@ -83,6 +84,22 @@ model User {
   @@map("users")
 }
 
+model WatchHistory {
+  userId          String   @map("user_id") @db.Uuid
+  episodeId       String   @map("episode_id") @db.Uuid
+  progressSeconds Int      @default(0) @map("progress_seconds")
+  durationSeconds Int      @default(0) @map("duration_seconds")
+  completed       Boolean  @default(false)
+  lastWatchedAt   DateTime @default(now()) @map("last_watched_at") @db.Timestamptz(6)
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  episode Episode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@id([userId, episodeId])
+  @@index([lastWatchedAt])
+  @@map("watch_history")
+}
+
 model UserSession {
   id          String    @id @default(uuid()) @db.Uuid
   userId      String    @map("user_id") @db.Uuid
@@ -94,6 +111,8 @@ model UserSession {
   lastSeenAt  DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
   expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
   revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(6)
+  isPlaying   Boolean   @default(false) @map("is_playing")
+  lastPing    DateTime? @map("last_ping") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -190,6 +209,7 @@ model Episode {
   description    String?
   thumbnail      String  @default("")
   order          Int     @default(0)
+  watchHistory WatchHistory[]
 
   chapter Chapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
 
@@ -226,6 +246,7 @@ model Membership {
   couponRedemptions CouponRedemption[]
 
   buttonText        String             @default("") @map("button_text")
+  maxConcurrentStreams Int             @default(3) @map("max_concurrent_streams")
 
   @@index([planType])
   @@map("memberships")

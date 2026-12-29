@@ -454,6 +454,44 @@ async function run() {
     } else {
         check('el vendedor de prueba inicia sesión', false);
     }
+
+    console.log('\nPantallas simultáneas e historial');
+    {
+        const plan = await db.membership.create({ data: { name: 'Pantallas', price: 10, durationDays: 30, isActive: false } });
+        const admin = await db.user.findUnique({ where: { email: ADMIN } });
+        const viewer = await db.user.create({ data: { name: 'Mira', email: 'pantallas@iatibet.test', passwordHash: admin.passwordHash, activeMembershipId: plan.id, membershipExpiresAt: new Date(Date.now() + 864e5) } });
+        const course = await db.course.create({ data: { name: 'Serie de prueba', category: 'Prueba' } });
+        const chapter = await db.chapter.create({ data: { courseId: course.id, title: 'T1' } });
+        const episode = await db.episode.create({ data: { chapterId: chapter.id, title: 'E1' } });
+        const screens = [];
+        for (let i = 0; i < 4; i++) screens.push((await api('POST', '/api/auth/login', { email: 'pantallas@iatibet.test', password: PASS })).data?.token);
+        check('un cuarto equipo puede iniciar sesión', screens.every(Boolean));
+        const beat = (label, status, token, extra = {}) => expect(label, status, 'POST', '/api/stream/heartbeat', { action: 'ping', episodeId: episode.id, seconds: 40, duration: 600, ...extra }, token);
+        for (let i = 0; i < 3; i++) await beat('pantalla ' + (i + 1) + ' reproduce', 200, screens[i]);
+        const fourth = await beat('la cuarta queda bloqueada', 403, screens[3]);
+        check('con el mensaje de límite', fourth.code === 'MAX_STREAMS_REACHED' && /3 dispositivos/.test(fourth.message), fourth);
+        await expect('tampoco recibe el video', 403, 'GET', `/api/episodes/${episode.id}/play`, null, screens[3]);
+        await beat('al detener una', 200, screens[0], { action: 'stop' });
+        await beat('la cuarta ya puede', 200, screens[3]);
+        await db.userSession.updateMany({ where: { userId: viewer.id }, data: { lastPing: new Date(Date.now() - 80000) } });
+        await beat('sin señal por 75 s se libera', 200, screens[0]);
+        for (const i of [1, 2]) await beat('vuelve a reproducir', 200, screens[i]);
+        await beat('lleno otra vez', 403, screens[3]);
+        await beat('cerrar en otros dispositivos', 200, screens[3], { action: 'takeover' });
+        await beat('y ver aquí', 200, screens[3]);
+        await beat('los otros quedan desconectados', 401, screens[0]);
+        await db.membership.update({ where: { id: plan.id }, data: { maxConcurrentStreams: 1 } });
+        const extra = (await api('POST', '/api/auth/login', { email: 'pantallas@iatibet.test', password: PASS })).data?.token;
+        await beat('un plan de 1 pantalla bloquea la segunda', 403, extra);
+        const resumed = await expect('el video vuelve a su punto', 200, 'GET', `/api/episodes/${episode.id}/play`, null, screens[3]);
+        check('con los segundos guardados', (await db.watchHistory.findFirst({ where: { userId: viewer.id } }))?.progressSeconds === 40, resumed);
+        const history = await expect('seguir viendo desde otro equipo', 200, 'GET', '/api/auth/watch-history', null, extra);
+        check('indica serie y episodio', history.last?.courseName === 'Serie de prueba' && history.last.lastEpisodeName === 'E1', history);
+        const metrics = await expect('usuarios que vieron en 7 días', 200, 'GET', '/api/admin/metrics', null, at);
+        check('cuenta al menos uno', metrics.metrics.viewers7d >= 1, metrics.metrics.viewers7d);
+        await expect('cerrar sesión en todos', 200, 'DELETE', '/api/auth/sessions', null, extra);
+        await expect('ya no queda ninguna', 401, 'GET', '/api/auth/sessions', null, screens[3]);
+    }
     await require('../lib/prisma').prisma.$disconnect();
 
     console.log('\nPermisos: estas acciones deben rechazarse');

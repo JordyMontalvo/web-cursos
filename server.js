@@ -71,6 +71,7 @@ const {
 } = require('./lib/salesAccounts');
 const { getPanelMetrics, getCompanyMetrics, creditLeadershipBonus } = require('./lib/salesMetrics');
 const { RATES, TEAM_PCT, getBalance, isHeld, lockAccount } = require('./lib/commissions');
+const { checkScreen, releaseScreen, limitMessage, saveProgress, resumeSeconds, lastWatched, viewersLastDays } = require('./lib/streams');
 const { getLegalDocument, listLegalDocuments, saveLegalDocument } = require('./lib/legalDocs');
 const { getTaxStatus, submitTaxProfile, getTaxConstancy, clientIp: taxClientIp } = require('./lib/taxProfiles');
 
@@ -575,6 +576,15 @@ app.get('/api/auth/sessions', authMiddleware, async (req, res) => {
     }
 });
 
+app.delete('/api/auth/sessions', authMiddleware, async (req, res) => {
+    try {
+        await revokeAllSessions(req.user.id);
+        res.json({ success: true, message: 'Se cerraron todas las sesiones.' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al cerrar sesiones' });
+    }
+});
+
 app.delete('/api/auth/sessions/:id', authMiddleware, async (req, res) => {
     try {
         if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID de sesión inválido' });
@@ -944,6 +954,7 @@ app.post('/api/admin/memberships', authMiddleware, adminMiddleware, async (req, 
                 color: String(b.color || '#7C3AED'),
                 buttonColor: String(b.buttonColor || '#7C3AED'),
                 buttonText: String(b.buttonText || '').trim().slice(0, 60),
+                maxConcurrentStreams: Math.min(3, Math.max(1, Math.round(Number(b.maxConcurrentStreams) || 3))),
                 icon: String(b.icon || '🚀'),
                 features: Array.isArray(b.features) ? b.features.map(String) : [],
                 sellerCommission: Number(b.sellerCommission || 0),
@@ -973,6 +984,7 @@ app.put('/api/admin/memberships/:id', authMiddleware, adminMiddleware, async (re
         if (b.color !== undefined) data.color = String(b.color);
         if (b.buttonColor !== undefined) data.buttonColor = String(b.buttonColor);
         if (b.buttonText !== undefined) data.buttonText = String(b.buttonText || '').trim().slice(0, 60);
+        if (b.maxConcurrentStreams !== undefined) data.maxConcurrentStreams = Math.min(3, Math.max(1, Math.round(Number(b.maxConcurrentStreams) || 3)));
         if (b.icon !== undefined) data.icon = String(b.icon);
         if (Array.isArray(b.features)) data.features = b.features.map(String);
         if (b.sellerCommission !== undefined) data.sellerCommission = Number(b.sellerCommission);
@@ -1721,6 +1733,44 @@ app.delete('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', aut
     }
 });
 
+// Latido del reproductor: ocupa, libera o recupera una pantalla y guarda el avance
+app.post('/api/stream/heartbeat', authMiddleware, async (req, res) => {
+    try {
+        const { action, episodeId, seconds, duration } = req.body || {};
+        if (action === 'takeover') {
+            await revokeAllSessions(req.user.id, req.user.jti);
+            return res.json({ success: true });
+        }
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+        if (['vendedor', 'director'].includes(user.role) || (user.role !== 'admin' && !userHasActiveMembership(user))) {
+            return res.status(403).json({ success: false, code: 'MEMBERSHIP_REQUIRED', message: 'Necesitas una suscripción activa.' });
+        }
+        const known = isUuid(episodeId) && await prisma.episode.findUnique({ where: { id: episodeId }, select: { id: true } });
+        if (action === 'stop') {
+            await releaseScreen(req.user.jti);
+        } else {
+            const screen = await checkScreen(user, req.user.jti, { claim: true });
+            if (!screen.allowed) {
+                return res.status(403).json({ success: false, code: 'MAX_STREAMS_REACHED', message: limitMessage(screen.limit) });
+            }
+        }
+        if (known) await saveProgress(user.id, episodeId, seconds, duration);
+        res.json({ success: true });
+    } catch (error) {
+        logger.error('stream_heartbeat_error', { message: error.message });
+        res.status(500).json({ success: false, message: 'Error' });
+    }
+});
+
+app.get('/api/auth/watch-history', authMiddleware, async (req, res) => {
+    try {
+        res.json({ success: true, last: await lastWatched(req.user.id) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error' });
+    }
+});
+
 // Reproducción segura de episodios (Bunny Stream firmado temporalmente)
 app.get('/api/episodes/:episodeId/play', authMiddleware, async (req, res) => {
     try {
@@ -1748,6 +1798,12 @@ app.get('/api/episodes/:episodeId/play', authMiddleware, async (req, res) => {
             return res.status(404).json({ success: false, message: 'Episodio no encontrado.' });
         }
 
+        const screen = await checkScreen(user, req.user.jti);
+        if (!screen.allowed) {
+            return res.status(403).json({ success: false, code: 'MAX_STREAMS_REACHED', message: limitMessage(screen.limit) });
+        }
+        const resume = await resumeSeconds(user.id, episode.id);
+
         if (episode.bunnyVideoId) {
             const signed = generateSignedEmbedUrl(episode.bunnyVideoId, {
                 libraryId: episode.bunnyLibraryId || undefined
@@ -1756,6 +1812,7 @@ app.get('/api/episodes/:episodeId/play', authMiddleware, async (req, res) => {
                 success: true,
                 provider: 'bunny',
                 episodeId: episode.id,
+                resumeSeconds: resume,
                 embedUrl: signed.embedUrl,
                 expiresAt: signed.expiresAt
             });
@@ -2008,7 +2065,7 @@ app.get('/api/seller/metrics', authMiddleware, sellerMiddleware, async (req, res
 
 app.get('/api/admin/metrics', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        res.json({ success: true, metrics: await getCompanyMetrics(req.query.year, req.query.month) });
+        res.json({ success: true, metrics: { ...await getCompanyMetrics(req.query.year, req.query.month), viewers7d: await viewersLastDays(7) } });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error al obtener las métricas.' });
     }
