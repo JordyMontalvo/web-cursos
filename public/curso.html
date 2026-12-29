@@ -43,8 +43,6 @@
             /* Solo el reproductor: un poco más ancho que la columna (desktop) */
             /* Evitar que se vea “estirada” la portada en pantallas muy anchas */
             --course-video-max: 1380px;
-            /* Solo menos alto en desktop; el ancho sigue siendo --course-video-max */
-            --course-video-max-height: 760px;
             /* Título: aberración muy sutil (sin halos anchos que ensucian el blanco) */
             --title-glitch-cyan: rgba(0, 235, 255, 0.32);
             --title-glitch-red: rgba(255, 55, 110, 0.32);
@@ -54,7 +52,6 @@
         @media (min-width: 769px) {
             :root {
                 --course-video-max: 1320px;
-                --course-video-max-height: 690px;
             }
         }
 
@@ -109,10 +106,12 @@
             position: relative;
         }
 
+        /* El video abre con un máximo del 40 % del alto de la pantalla, en 16:9, para que
+           el título y los controles se vean sin bajar. Pantalla completa: botón del reproductor. */
         .video-stage {
-            width: 100%;
-            padding-bottom: 56.25%; /* 16:9 Aspect Ratio */
-            height: 0;
+            width: min(100%, calc(40vh * 16 / 9));
+            aspect-ratio: 16 / 9;
+            margin: 0 auto;
             background: #000;
             box-shadow: 0 20px 100px rgba(0,0,0,0.8);
             position: relative;
@@ -128,25 +127,14 @@
         }
 
         .content-info {
-            padding: 3rem 1.5rem;
+            text-align: center;
+            padding: 1.25rem 1.5rem 2rem;
             margin: 0 auto;
             box-sizing: border-box;
         }
 
         /* Desktop: video + título misma anchura y bordes que el bloque FINANZAS */
         @media (min-width: 769px) {
-            .video-stage {
-                width: min(100%, min(var(--course-video-max), calc(100vw - 2rem)));
-                max-width: min(var(--course-video-max), calc(100vw - 2rem));
-                margin-left: auto;
-                margin-right: auto;
-                box-sizing: border-box;
-                /* Mantener 16:9 para que la portada no se deforme */
-                aspect-ratio: 16 / 9;
-                height: auto;
-                max-height: var(--course-video-max-height);
-                padding-bottom: 0;
-            }
             .content-info {
                 max-width: var(--course-col-max);
                 /* Misma columna que el video: el padding horizontal compensa (1400 vs 1380) para que el texto arranque donde el video */
@@ -169,7 +157,6 @@
         /* Debe ir DESPUÉS del bloque base (.episode-headline) o text-align:center lo anula */
         @media (min-width: 769px) {
             .episode-headline {
-                text-align: left;
                 max-width: none;
                 margin-left: 0;
                 margin-right: 0;
@@ -222,8 +209,10 @@
             display: flex;
             align-items: center;
             gap: 1.5rem;
-            margin-bottom: 2rem;
-            padding-bottom: 2rem;
+            justify-content: center;
+            flex-wrap: wrap;
+            margin-bottom: 1rem;
+            padding-bottom: 1rem;
             border-bottom: 1px solid var(--glass-border);
         }
 
@@ -415,8 +404,10 @@
             display: flex;
             align-items: center;
             gap: 1rem;
-            margin-top: 2rem;
+            justify-content: center;
+            flex-wrap: wrap;
         }
+        #btnMarkComplete { margin-left: 0 !important; }
 
         .btn-action {
             padding: 0.75rem 1.5rem;
@@ -467,7 +458,7 @@
 
             /* Content area */
             .content-info {
-                padding: 2rem 1.25rem;
+                padding: 1rem 1.25rem 1.5rem;
                 text-align: center;
                 width: 100%;
                 box-sizing: border-box;
@@ -505,23 +496,24 @@
                 justify-content: center;
                 flex-wrap: wrap;
                 gap: 1rem;
-                margin-bottom: 2rem;
-                padding-bottom: 2rem;
             }
 
             /* Buttons — stack vertically on small screens */
             .stage-controls {
-                flex-direction: column;
-                gap: 1rem;
-                margin-top: 1.5rem;
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 0.6rem;
                 width: 100%;
             }
+            #btnPrev { order: 1; }
+            #btnNext { order: 2; }
+            #btnMarkComplete { order: 3; grid-column: 1 / -1; }
 
             .btn-action {
                 width: 100%;
                 justify-content: center;
-                padding: 1rem;
-                font-size: 1rem;
+                padding: 0.75rem 0.5rem;
+                font-size: 0.9rem;
                 margin-left: 0 !important;
             }
 
