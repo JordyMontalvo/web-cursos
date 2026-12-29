@@ -196,6 +196,20 @@
                     </div>
                 </div>
 
+                <form id="membershipTextsForm" style="display:flex;flex-direction:column;gap:0.5rem;margin-bottom:1.5rem;padding:1.25rem;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:12px;">
+                    <h3 style="font-size:1.05rem;font-weight:700;color:#fff;">✏️ Textos de la página de Membresía</h3>
+                    <p style="color:rgba(255,255,255,0.55);font-size:0.85rem;">Encabezado de los planes que aparecen al final de la página. Si dejas un campo vacío se usa el texto original.</p>
+                        <label for="membershipTitleInput" style="font-size:0.8rem;font-weight:600;color:rgba(255,255,255,0.75);">Título</label>
+                        <input type="text" id="membershipTitleInput" maxlength="80" disabled placeholder="Elige tu plan ideal"
+                            style="width:100%;box-sizing:border-box;padding:0.75rem 1rem;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:8px;color:#fff;">
+                        <label for="membershipSubtitleInput" style="font-size:0.8rem;font-weight:600;color:rgba(255,255,255,0.75);">Subtítulo</label>
+                        <input type="text" id="membershipSubtitleInput" maxlength="200" disabled placeholder="Los mismos planes, también al final de la página"
+                            style="width:100%;box-sizing:border-box;padding:0.75rem 1rem;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:8px;color:#fff;">
+                    <div style="display:flex;justify-content:flex-end;">
+                        <button type="submit" class="btn-primary" disabled>Guardar textos</button>
+                    </div>
+                </form>
+
                 <!-- Membership Cards -->
                 <div id="membershipsGrid"
                     style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:1.25rem;">
@@ -1754,6 +1768,7 @@
     <script src="/legal-text.js?v=1"></script>
     <script src="/admin-legal.js?v=5"></script>
     <script src="/admin-welcome.js?v=1"></script>
+    <script src="/admin-membership-texts.js?v=1"></script>
     <script src="/admin-script.js?v=2.7"></script>
 </body>
 

@@ -205,6 +205,15 @@ async function run() {
     await putWelcome('vacío lo oculta', 200, '', at);
     check('  queda vacío', (await welcome()) === '');
 
+    for (const [key, max] of [['membresia_titulo', 80], ['membresia_subtitulo', 200]]) {
+        const put = (name, status, content, token) => expect(`${key}: ${name}`, status, 'PUT', `/api/admin/legal/${key}`, { content }, token);
+        check(`${key} empieza vacío (usa el original)`, (await api('GET', `/api/legal/${key}`)).data.document?.content === '');
+        await put('guardar', 200, 'Nuevo texto', at);
+        await put('demasiado largo', 400, 'a'.repeat(max + 1), at);
+        await put('cliente no puede', 403, 'x', ct);
+        await put('vacío vuelve al original', 200, '', at);
+    }
+
     console.log('\nInformación fiscal (TAX)');
     const sT = sellerLogin.token;
     const dT = director.token;

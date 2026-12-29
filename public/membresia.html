@@ -572,9 +572,16 @@
             align-items: start;
         }
 
+        /* Aire entre el encabezado de abajo y las tarjetas */
+        .plans-header {
+            max-width: 1100px;
+            margin: 0 auto 3rem;
+            overflow-wrap: anywhere;
+        }
+
         .plan-card {
             background: rgba(16, 16, 28, 0.9);
-            border: 1px solid rgba(255, 255, 255, 0.08);
+            border: 2px solid #8b5cf6; /* contorno morado fijo */
             border-radius: 24px;
             padding: 2rem;
             position: relative;
@@ -584,12 +591,11 @@
 
         .plan-card:hover {
             transform: translateY(-6px);
-            border-color: rgba(124, 58, 237, 0.4);
-            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(124, 58, 237, 0.2);
+            border-color: #a855f7;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4), 0 0 20px rgba(139, 92, 246, 0.35);
         }
 
         .plan-card.featured {
-            border-color: var(--purple);
             background: rgba(124, 58, 237, 0.06);
             box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.3), 0 30px 80px rgba(124, 58, 237, 0.12);
         }
@@ -1412,6 +1418,7 @@
         @media (max-width: 640px) {
             .plans-grid {
                 grid-template-columns: 1fr;
+                gap: 2.5rem; /* más aire entre planes en celular */
             }
 
             .hero {
@@ -1659,9 +1666,9 @@
 
     <!-- PLANS (DUPLICATE BELOW GUARANTEE) -->
     <section class="plans-section" style="padding-top: 0; margin-top: -2rem; margin-bottom: 5rem;">
-        <div style="max-width:1100px;margin:0 auto 1.25rem;">
-            <h2 class="section-title" style="margin-bottom:0.35rem;">Elige tu plan ideal</h2>
-            <p class="section-subtitle" style="margin-bottom:0;">Los mismos planes, también al final de la página</p>
+        <div class="plans-header">
+            <h2 class="section-title" id="bottomPlansTitle" style="margin-bottom:0.35rem;">Elige tu plan ideal</h2>
+            <p class="section-subtitle" id="bottomPlansSubtitle" style="margin-bottom:0;">Los mismos planes, también al final de la página</p>
         </div>
         <div id="plansGridBottom" class="plans-grid">
             <!-- Skeleton loader (same as top) -->
@@ -3235,6 +3242,7 @@
         })();
     </script>
     <script src="/legal-link.js?v=1"></script>
+    <script src="/membership-texts.js?v=1"></script>
 </body>
 
 </html>

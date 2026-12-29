@@ -40,11 +40,13 @@
         body {
             font-family: 'Inter', sans-serif;
             min-height: 100vh;
+            min-height: 100dvh;
             background: #0A0A0F;
             display: flex;
             align-items: center;
             justify-content: center;
-            overflow: hidden;
+            overflow-x: hidden;
+            overflow-y: auto;
             position: relative;
         }
 
@@ -449,6 +451,25 @@
         .social-btn.github:hover { background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.35); }
         .social-btn svg { flex-shrink: 0; }
         .social-section { margin-bottom: 1.5rem; }
+
+        /* Computador y pantallas bajas: todo el formulario en una sola pantalla */
+        @media (min-width: 769px), (max-height: 760px) {
+            .auth-wrapper { padding: 12px; }
+            .auth-card { padding: 22px 28px; border-radius: 16px; }
+            .auth-logo { margin-bottom: 12px; }
+            .auth-logo-icon { width: 36px; height: 36px; }
+            .auth-title { font-size: 1.5rem; margin-bottom: 4px; }
+            .auth-subtitle { font-size: 0.85rem; line-height: 1.45; margin-bottom: 14px; }
+            .alert { padding: 8px 12px; margin-bottom: 10px; }
+            .form-group { margin-bottom: 10px; }
+            .form-label { margin-bottom: 4px; }
+            .form-input { padding: 10px 14px; }
+            .field-error { margin-top: 2px; }
+            .remember-row { margin-bottom: 10px; }
+            .btn-submit { padding: 12px; margin-top: 0; }
+            /* !important: el enlace inferior trae su margen escrito en la etiqueta */
+            .auth-footer { margin-top: 12px !important; }
+        }
     </style>
 </head>
 
