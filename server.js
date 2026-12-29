@@ -1187,8 +1187,8 @@ app.post('/api/coupons/validate', couponRateLimit, async (req, res) => {
 // ── Usuarios (Admin) ───────────────────────────────────────────
 app.get('/api/admin/users', authMiddleware, adminMiddleware, async (req, res) => {
     try {
-        const users = await prisma.user.findMany({ orderBy: { createdAt: 'desc' } });
-        res.json({ success: true, users: users.map(serializeUser) });
+        const users = await prisma.user.findMany({ orderBy: { createdAt: 'desc' }, include: { taxProfile: { select: { id: true } } } });
+        res.json({ success: true, users: users.map((u) => ({ ...serializeUser(u), taxCompleted: Boolean(u.taxProfile) })) });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error obteniendo usuarios' });
     }
@@ -2070,6 +2070,62 @@ app.post('/api/admin/vendedores', authMiddleware, adminMiddleware, async (req, r
         res.status(201).json({ success: true, vendedor: serializeUser(vendedor) });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error creando vendedor' });
+    }
+});
+
+// Detalle de un vendedor o director: datos fiscales y movimientos de su balance
+async function findSalesAccount(id) {
+    if (!isUuid(id)) return null;
+    const user = await prisma.user.findUnique({ where: { id }, include: { taxProfile: true } });
+    return user && ['vendedor', 'director'].includes(user.role) ? user : null;
+}
+
+app.get('/api/admin/vendedores/:id/detail', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const user = await findSalesAccount(req.params.id);
+        if (!user) return res.status(404).json({ success: false, message: 'Vendedor no encontrado' });
+        const movements = await prisma.transaction.findMany({ where: { userId: user.id }, orderBy: { createdAt: 'desc' }, take: 100 });
+        const t = user.taxProfile;
+        res.json({
+            success: true,
+            balance: Number(user.sellerBalance || 0),
+            tax: t ? {
+                legalName: t.legalName, citizenshipCountry: t.citizenshipCountry, taxId: t.taxId,
+                street: t.street, city: t.city, state: t.state, postalCode: t.postalCode,
+                signature: t.signature, signedAt: t.signedAt
+            } : null,
+            movements: movements.map(serializeTransaction)
+        });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener el detalle' });
+    }
+});
+
+// Registra un pago ya realizado por fuera: descuenta el balance y deja historial
+app.post('/api/admin/vendedores/:id/payouts', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const user = await findSalesAccount(req.params.id);
+        if (!user) return res.status(404).json({ success: false, message: 'Vendedor no encontrado' });
+        const amount = Math.round(Number(req.body?.amount) * 100) / 100;
+        const method = String(safeText(req.body?.method || '')).trim().slice(0, 80);
+        const note = String(safeText(req.body?.note || '')).trim().slice(0, 200);
+        if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ success: false, message: 'Escribe un monto mayor que cero.' });
+        if (!method) return res.status(400).json({ success: false, message: 'Indica el método de pago.' });
+
+        const balance = await prisma.$transaction(async (tx) => {
+            // La condición evita pagar más que el saldo, incluso con dos pagos a la vez
+            const changed = await tx.user.updateMany({ where: { id: user.id, sellerBalance: { gte: amount } }, data: { sellerBalance: { decrement: amount } } });
+            if (!changed.count) return null;
+            await tx.transaction.create({
+                data: { userId: user.id, type: 'withdrawal', amount, status: 'approved', description: `Pago de comisiones · ${method}${note ? ` · ${note}` : ''}` }
+            });
+            const after = await tx.user.findUnique({ where: { id: user.id }, select: { sellerBalance: true } });
+            return Number(after.sellerBalance || 0);
+        });
+        if (balance === null) return res.status(400).json({ success: false, message: 'El monto supera el balance disponible.' });
+        res.status(201).json({ success: true, balance });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al registrar el pago' });
     }
 });
 

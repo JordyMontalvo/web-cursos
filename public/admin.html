@@ -450,8 +450,17 @@
                         </div>
                     </div>
 
+                    <div style="margin-bottom:1rem;">
+                        <select id="sellerOriginFilter" aria-label="Origen del vendedor" onchange="filterUsersTable(document.getElementById('usersSearchInput').value)"
+                            style="padding:.6rem 1rem;background:rgba(20,20,35,.85);border:1px solid rgba(255,255,255,.12);border-radius:10px;color:#fff;font-family:inherit;font-size:.875rem;cursor:pointer;">
+                            <option value="all">Todos los vendedores</option>
+                            <option value="empresa">🏢 Directos de la empresa</option>
+                            <option value="director">💼 Por Director de Ventas</option>
+                        </select>
+                    </div>
+
                     <div class="table-container" style="overflow-x:auto;border-radius:15px;border:1px solid rgba(255,255,255,.05);">
-                        <div class="table-wrapper" style="min-width:850px;">
+                        <div class="table-wrapper" style="min-width:950px;">
                             <table class="courses-table">
                                 <thead>
                                     <tr>
@@ -461,11 +470,12 @@
                                         <th>Pertenece a</th>
                                         <th>Balance</th>
                                         <th>Referidos</th>
+                                        <th>Estado fiscal</th>
                                         <th>Acciones</th>
                                     </tr>
                                 </thead>
                                 <tbody id="vendedoresTableBody">
-                                    <tr><td colspan="7" class="loading-row"><div class="spinner"></div><p>Cargando vendedores...</p></td></tr>
+                                    <tr><td colspan="8" class="loading-row"><div class="spinner"></div><p>Cargando vendedores...</p></td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -1364,6 +1374,17 @@
                     <button class="btn-primary" onclick="assignUserMembership()">Guardar</button>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- Modal: detalle fiscal y pagos de un vendedor o director -->
+    <div class="modal" id="sellerDetailModal">
+        <div class="modal-content" style="max-width:620px;max-height:92vh;overflow-y:auto;background:#15152b;color:#fff;">
+            <div class="modal-header">
+                <h2 id="sellerDetailTitle" style="color:#fff;">Detalle</h2>
+                <button class="modal-close" onclick="closeSellerDetail()" aria-label="Cerrar">&times;</button>
+            </div>
+            <div id="sellerDetailBody" style="padding:0.5rem 1.5rem 1.5rem;color:#fff;"></div>
         </div>
     </div>
 

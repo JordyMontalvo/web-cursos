@@ -310,6 +310,20 @@ async function run() {
     await expect('  la clave anterior ya no sirve', 401, 'POST', '/api/auth/login', { email: 'clave@iatibet.test', password: PASS });
     await expect('  la clave nueva sirve', 200, 'POST', '/api/auth/login', { email: 'clave@iatibet.test', password: NEW_PASS });
 
+    console.log('\nPagos de comisiones');
+    const sellerRow = (await expect('lista con estado fiscal', 200, 'GET', '/api/admin/users', null, at)).users?.find((u) => u.email === 'clave@iatibet.test');
+    check('el estado fiscal viene en la lista', sellerRow?.taxCompleted === false);
+    await db.user.update({ where: { id: sellerRow._id }, data: { sellerBalance: 50 } });
+    const pay = `/api/admin/vendedores/${sellerRow._id}/payouts`;
+    await expect('pago mayor que el balance rechazado', 400, 'POST', pay, { amount: 80, method: 'PayPal' }, at);
+    await expect('pago sin método rechazado', 400, 'POST', pay, { amount: 10 }, at);
+    await expect('pago negativo rechazado', 400, 'POST', pay, { amount: -5, method: 'PayPal' }, at);
+    await expect('un cliente no registra pagos', 403, 'POST', pay, { amount: 1, method: 'PayPal' }, ct);
+    const paid = await expect('registrar pago', 201, 'POST', pay, { amount: 20, method: 'Transferencia', note: 'op 123' }, at);
+    check('el balance queda descontado', paid.balance === 30, paid.balance);
+    const detail = await expect('detalle del vendedor', 200, 'GET', `/api/admin/vendedores/${sellerRow._id}/detail`, null, at);
+    check('el pago queda en el historial', detail.movements?.[0]?.type === 'withdrawal' && detail.movements[0].amount === 20);
+
     console.log('\nPermisos: estas acciones deben rechazarse');
     await expect('admin sin sesión', 401, 'GET', '/api/admin/users');
     await expect('cliente en panel admin', 403, 'GET', '/api/admin/users', null, ct);

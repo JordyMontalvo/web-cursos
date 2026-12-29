@@ -1581,8 +1581,8 @@ function renderAllUserTables(users) {
     const admins = users.filter(u => u.role === 'admin');
 
     renderUsersTable(normalUsers);
-    renderVendedoresTable(vendors);
-    renderDirectoresTable(directors);
+    renderVendedoresTable(vendors.map(withOwner).filter(matchesSellerOrigin));
+    renderDirectoresTable(directors.map(withOwner));
     renderAdminsTable(admins);
     renderUserStatsBar(normalUsers.length, vendors.length, directors.length, admins.length);
     updateCompanyDirectSaleLink();
@@ -1758,7 +1758,7 @@ function renderVendedoresTable(vendors) {
     const tbody = document.getElementById('vendedoresTableBody');
     if (!tbody) return;
     if (!vendors || vendors.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" class="loading-row"><p>No hay vendedores registrados</p></td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="loading-row"><p>No hay vendedores que mostrar</p></td></tr>';
         return;
     }
     tbody.innerHTML = vendors.map(v => {
@@ -1794,9 +1794,11 @@ function renderVendedoresTable(vendors) {
             </td>
             <td>${belongsToHtml}</td>
             <td style="color:#fff;">$ ${(v.sellerBalance || 0).toFixed(2)}</td>
-            <td style="color:#fff;">${v.referralCount ?? 0}</td>
+            <td style="color:#fff;">${referralCount(v._id)}</td>
+            <td>${taxBadge(v)}</td>
             <td>
                 <div style="display:flex;gap:.4rem;">
+                    ${salesButtons(v._id)}
                     <button onclick='openEditPermissionsModal(${editPermsArgs})'
                         title="Permisos" style="padding:.35rem .6rem;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);color:rgba(255,255,255,.8);border-radius:8px;cursor:pointer;">🔑</button>
                     <button onclick='openUserDetailsModal(${JSON.stringify(v._id)})'
@@ -1805,6 +1807,103 @@ function renderVendedoresTable(vendors) {
             </td>
         </tr>`;
     }).join('');
+}
+
+// El servidor entrega el id de quien invitó: se cambia por sus datos para mostrarlo
+function withOwner(account) {
+    const owner = typeof account.referredBy === 'string' && (usersData || []).find(u => u._id === account.referredBy);
+    return owner ? { ...account, referredBy: owner } : account;
+}
+
+function matchesSellerOrigin(v) {
+    const origin = document.getElementById('sellerOriginFilter')?.value || 'all';
+    const byDirector = v.referredBy?.role === 'director' || Boolean(v.teamDirectorId);
+    return origin === 'all' || (origin === 'director') === byDirector;
+}
+
+function referralCount(id) {
+    return (usersData || []).filter(u => u.role === 'user' && u.referredBy === id).length;
+}
+
+function taxBadge(account) {
+    const [text, color] = account.taxCompleted ? ['TAX Completado', '#4FFFB0'] : ['TAX Pendiente', '#FBBF24'];
+    return `<span style="white-space:nowrap;background:${color}22;color:${color};border:1px solid ${color}55;font-size:.72rem;font-weight:700;padding:.25rem .65rem;border-radius:100px;">${text}</span>`;
+}
+
+function salesButtons(id) {
+    const style = 'padding:.35rem .6rem;border-radius:8px;cursor:pointer;';
+    return `<button onclick="openSellerDetail('${id}')" title="Datos fiscales y pagos" style="${style}background:rgba(79,255,176,.15);border:1px solid rgba(79,255,176,.4);color:#4FFFB0;">💵</button>
+            <button onclick="deleteClient('${id}')" title="Eliminar cuenta" style="${style}background:rgba(255,75,85,.15);border:1px solid rgba(255,75,85,.4);color:#FF6B70;">🗑</button>`;
+}
+
+const escapeAdmin = (t) => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function openSellerDetail(id) {
+    const account = (usersData || []).find(u => u._id === id);
+    const body = document.getElementById('sellerDetailBody');
+    document.getElementById('sellerDetailTitle').textContent = `${account?.name || ''} ${account?.lastName || ''}`.trim();
+    body.textContent = 'Cargando...';
+    document.getElementById('sellerDetailModal').classList.add('active');
+    try {
+        const res = await fetch(apiUrl(`/api/admin/vendedores/${id}/detail`), { headers: authHeaders() });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.message);
+        const tax = data.tax;
+        const rows = tax ? [
+            ['Nombre legal', tax.legalName], ['País de ciudadanía', tax.citizenshipCountry], ['Identificación fiscal', tax.taxId],
+            ['Dirección', [tax.street, tax.city, tax.state, tax.postalCode].filter(Boolean).join(', ')],
+            ['Firma', tax.signature], ['Firmado el', new Date(tax.signedAt).toLocaleDateString('es-PE')]
+        ].map(([k, v]) => `<p style="margin:.3rem 0;"><strong>${k}:</strong> ${escapeAdmin(v)}</p>`).join('')
+            : '<p style="color:#FBBF24;">Todavía no completó su información fiscal.</p>';
+        const movements = data.movements.map(m => {
+            const paid = m.type !== 'commission';
+            return `<li style="display:flex;justify-content:space-between;gap:1rem;padding:.45rem 0;border-bottom:1px solid rgba(255,255,255,.1);font-size:.85rem;">
+                <span>${new Date(m.createdAt).toLocaleDateString('es-PE')} · ${escapeAdmin(m.description)}</span>
+                <strong style="white-space:nowrap;color:${paid ? '#FF9BA0' : '#4FFFB0'};">${paid ? '-' : '+'} $ ${m.amount.toFixed(2)}</strong></li>`;
+        }).join('');
+        const input = 'width:100%;padding:.6rem .8rem;margin-bottom:.6rem;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.06);color:#fff;font-family:inherit;';
+        body.innerHTML = `
+            <h3 style="margin:.5rem 0;">Datos fiscales</h3>${rows}
+            <h3 style="margin:1.25rem 0 .5rem;">Registrar pago de comisiones</h3>
+            <p style="margin-bottom:.75rem;">Balance disponible: <strong style="color:#4FFFB0;">$ ${data.balance.toFixed(2)}</strong></p>
+            <form onsubmit="registerPayout(event,'${id}')">
+                <input id="payoutAmount" type="number" min="0.01" step="0.01" max="${data.balance}" required placeholder="Monto pagado (USD)" style="${input}">
+                <input id="payoutMethod" maxlength="80" required placeholder="Método de pago (transferencia, PayPal...)" style="${input}">
+                <input id="payoutNote" maxlength="200" placeholder="Referencia o nota (opcional)" style="${input}">
+                <button type="submit" class="btn-primary" ${data.balance > 0 ? '' : 'disabled'}>Registrar pago</button>
+            </form>
+            <h3 style="margin:1.25rem 0 .5rem;">Historial</h3>
+            <ul style="list-style:none;padding:0;">${movements || '<li>Sin movimientos todavía.</li>'}</ul>`;
+    } catch (err) {
+        body.textContent = err.message || 'No se pudo cargar el detalle';
+    }
+}
+
+function closeSellerDetail() {
+    document.getElementById('sellerDetailModal').classList.remove('active');
+}
+
+async function registerPayout(event, id) {
+    event.preventDefault();
+    const button = event.target.querySelector('button[type="submit"]');
+    const amount = Number(document.getElementById('payoutAmount').value);
+    if (!confirm(`¿Registrar un pago de $ ${amount.toFixed(2)}? Se descontará del balance.\n\nEsto solo lo anota: el dinero lo envías tú por fuera.`)) return;
+    button.disabled = true;
+    try {
+        const res = await fetch(apiUrl(`/api/admin/vendedores/${id}/payouts`), {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({ amount, method: document.getElementById('payoutMethod').value, note: document.getElementById('payoutNote').value })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.message);
+        showToast('Pago registrado');
+        await loadUsers();
+        openSellerDetail(id);
+    } catch (err) {
+        showToast(err.message || 'No se pudo registrar el pago', 'error');
+        button.disabled = false;
+    }
 }
 
 function renderDirectoresTable(directors) {
@@ -1841,7 +1940,7 @@ function renderDirectoresTable(directors) {
 
         return `
         <tr>
-            <td><strong style="color:#fff;">${d.name}</strong> <span style="color:rgba(255,255,255,.5);font-size:.8rem;">${d.lastName || ''}</span></td>
+            <td><strong style="color:#fff;">${d.name}</strong> <span style="color:rgba(255,255,255,.5);font-size:.8rem;">${d.lastName || ''}</span><br>${taxBadge(d)}</td>
             <td style="font-size:.85rem;color:#fff;">${d.email}</td>
             <td>${d.sellerCode
                 ? `<code style="background:rgba(79,70,229,.2);padding:.25rem .6rem;border-radius:6px;font-size:.8rem;font-weight:700;color:#a5b4fc;border:1px solid rgba(79,70,229,.3);letter-spacing:.05em;">${d.sellerCode}</code>`
@@ -1853,6 +1952,7 @@ function renderDirectoresTable(directors) {
             <td style="font-size:.8rem;color:rgba(255,255,255,.7);">${regDate}</td>
             <td>
                 <div style="display:flex;gap:.4rem;">
+                    ${salesButtons(d._id)}
                     <button onclick='openEditPermissionsModal(${editPermsArgs})'
                         title="Permisos" style="padding:.35rem .6rem;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);color:rgba(255,255,255,.8);border-radius:8px;cursor:pointer;">🔑</button>
                     <button onclick='openUserDetailsModal(${JSON.stringify(d._id)})'
