@@ -45,13 +45,6 @@ function renderMetrics(m) {
         </select>`
     ]), 'No hay directores');
 
-    document.getElementById('metricsBonuses').innerHTML = table(['Director que recomendó', 'Director recomendado', 'Ventas de su red', 'Bono 2 %', 'Acción'], m.bonuses.map(b => [
-        escapeAdmin(b.mentorName), escapeAdmin(b.directorName), usd(b.volume), usd(b.bonus),
-        b.credited ? '✅ Acreditado'
-            : !m.closed ? 'Se acredita al cerrar el mes'
-            : b.bonus > 0 ? `<button class="btn-primary" onclick="approveBonus(this,'${b.directorId}',${b.bonus})">Aprobar y Acreditar Bono Mensual</button>`
-            : 'Sin ventas'
-    ]), 'Ningún director fue recomendado por otro director');
 }
 
 async function sendMetrics(path, method, body, ok) {
@@ -77,8 +70,4 @@ function setMentor(id, mentorId) {
     sendMetrics(`/api/admin/directores/${id}/mentor`, 'PUT', { mentorId }, 'Director actualizado');
 }
 
-function approveBonus(button, directorId, amount) {
-    if (!confirm(`¿Acreditar el bono de $ ${amount.toFixed(2)}? Se sumará al balance del director que recomendó y no se puede deshacer.`)) return;
-    button.disabled = true;
-    sendMetrics('/api/admin/metrics/bonus', 'POST', { directorId, ...metricsMonth() }, 'Bono acreditado');
-}
+

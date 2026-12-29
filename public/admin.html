@@ -620,32 +620,10 @@
 
                 <!-- SUB-SECTION: Comisiones por Plan -->
                 <div id="usersub-commission" style="display:none;">
-                    <div class="table-overlay" style="margin-bottom:1rem;padding:1rem;background:rgba(124,58,237,.08);border:1px solid rgba(124,58,237,.2);border-radius:12px;display:flex;align-items:center;gap:.8rem;">
-                        <div style="background:rgba(124,58,237,.2);width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-                        </div>
-                        <div>
-                            <p style="margin:0;font-weight:700;color:#fff;font-size:.9rem;">Configuración de Comisiones</p>
-                            <p style="margin:0;font-size:.75rem;color:rgba(255,255,255,.5);">Los porcentajes definidos aquí se aplican automáticamente a las ventas de cada plan.</p>
-                        </div>
-                    </div>
+                    <p style="color:#fff;font-weight:700;margin:0 0 .25rem;">Tabla oficial de comisiones</p>
+                    <p style="color:rgba(255,255,255,.6);font-size:.85rem;margin:0 0 1rem;">Se aplican solas en cada cobro. Además, el director gana 5 % de las ventas y renovaciones de su equipo.</p>
                     <div class="table-container" style="overflow-x:auto;border-radius:15px;border:1px solid rgba(255,255,255,.05);">
-                        <div class="table-wrapper" style="min-width:800px;">
-                            <table class="courses-table">
-                                <thead>
-                                    <tr>
-                                        <th>Membresía / Plan</th>
-                                        <th>Precio</th>
-                                        <th>Comisión Vendedor</th>
-                                        <th>Estado</th>
-                                        <th>Acciones</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="commissionPlansTableBody">
-                                    <tr><td colspan="5" class="loading-row"><div class="spinner"></div><p>Cargando planes...</p></td></tr>
-                                </tbody>
-                            </table>
-                        </div>
+                        <table class="courses-table"><thead><tr><th>Plan</th><th>Vendedor</th><th>Director (venta propia)</th></tr></thead><tbody><tr><td style="color:#fff;">Mensual ($10)</td><td style="color:#fff;">Primer pago 50 % · renovaciones 0 %</td><td style="color:#fff;">Venta 30 % · renovación 5 %</td></tr><tr><td style="color:#fff;">Anual ($100)</td><td style="color:#fff;">Alta o upgrade 30 % · renovación 5 %</td><td style="color:#fff;">Venta 30 % · renovación 5 %</td></tr><tr><td style="color:#fff;">Trianual ($180)</td><td style="color:#fff;">Alta o upgrade 30 % · renovación 5 %</td><td style="color:#fff;">Venta 30 % · renovación 5 %</td></tr></tbody></table>
                     </div>
                 </div>
 
@@ -659,8 +637,6 @@
                     <input type="month" id="metricsMonth" aria-label="Mes" onchange="loadMetrics()" style="padding:.5rem .8rem;border-radius:10px;background:#15152b;color:#fff;border:1px solid rgba(255,255,255,.2);">
                 </div>
                 <div id="metricsCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.75rem;"></div>
-                <h3 style="color:#fff;margin:1.5rem 0 .5rem;">Bono Mensual de Liderazgo (2 %)</h3>
-                <div id="metricsBonuses"></div>
                 <h3 style="color:#fff;margin:1.5rem 0 .5rem;">Directores de ventas (con su equipo)</h3>
                 <div id="metricsDirectors"></div>
                 <h3 style="color:#fff;margin:1.5rem 0 .5rem;">Vendedores</h3>
@@ -668,60 +644,44 @@
             </div>
 
             <div id="section-commissions" style="display:none;">
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1.5rem;">
-                    <div>
-                        <h2 style="font-size:1.5rem;font-weight:800;margin-bottom:0.25rem;">Comisiones y Retiros</h2>
-                        <p style="color:rgba(255,255,255,0.5);font-size:0.875rem;">Audita comisiones pagadas y gestiona solicitudes de retiro de vendedores</p>
-                    </div>
+                <h2 style="font-size:1.5rem;font-weight:800;margin-bottom:0.25rem;">Comisiones y Retiros</h2>
+                <p style="color:rgba(255,255,255,0.6);font-size:0.875rem;margin-bottom:1.25rem;">Historial, solicitudes de retiro y bono de liderazgo</p>
+                <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1.5rem;background:rgba(0,0,0,0.2);padding:.4rem;border-radius:14px;width:fit-content;max-width:100%;">
+                    <button id="csub-tab-vendedor" onclick="switchCommSubTab('vendedor')" style="padding:.5rem 1.2rem;border-radius:10px;border:none;font-family:inherit;font-size:.875rem;font-weight:600;cursor:pointer;background:transparent;color:rgba(255,255,255,.6);">🛒 Vendedores</button>
+                    <button id="csub-tab-director" onclick="switchCommSubTab('director')" style="padding:.5rem 1.2rem;border-radius:10px;border:none;font-family:inherit;font-size:.875rem;font-weight:600;cursor:pointer;background:transparent;color:rgba(255,255,255,.6);">💼 Directores de ventas</button>
+                    <button id="csub-tab-bonus" onclick="switchCommSubTab('bonus')" style="padding:.5rem 1.2rem;border-radius:10px;border:none;font-family:inherit;font-size:.875rem;font-weight:600;cursor:pointer;background:transparent;color:rgba(255,255,255,.6);">🏆 Bono de Liderazgo (2 %)</button>
                 </div>
 
-                <div style="display:flex;gap:.5rem;margin-bottom:1.5rem;background:rgba(0,0,0,0.2);padding:.4rem;border-radius:14px;width:fit-content;">
-                    <button id="csub-tab-all" onclick="switchCommSubTab('all')" style="padding:.5rem 1.2rem;border-radius:10px;border:none;font-family:inherit;font-size:.875rem;font-weight:600;cursor:pointer;transition:all .2s;background:rgba(79,255,176,.15);color:#4FFFB0;">📖 Todas las Transacciones</button>
-                    <button id="csub-tab-withdrawals" onclick="switchCommSubTab('withdrawals')" style="padding:.5rem 1.2rem;border-radius:10px;border:none;font-family:inherit;font-size:.875rem;font-weight:600;cursor:pointer;transition:all .2s;background:transparent;color:rgba(255,255,255,.5);">💸 Solicitudes de Retiro</button>
-                </div>
-
-                <!-- SUB-SECTION: Todas las transacciones -->
-                <div id="comsub-all">
-                    <div class="table-container" style="overflow-x:auto;border-radius:15px;border:1px solid rgba(255,255,255,.05);">
+                <div id="comsub-accounts">
+                    <h3 style="color:#fff;margin:0 0 .75rem;">Solicitudes de retiro</h3>
+                    <div class="table-container" style="overflow-x:auto;border-radius:15px;border:1px solid rgba(255,255,255,.05);margin-bottom:1.5rem;">
                         <div class="table-wrapper" style="min-width:900px;">
                             <table class="courses-table">
-                                <thead>
-                                    <tr>
-                                        <th>Fecha</th>
-                                        <th>Vendedor</th>
-                                        <th>Tipo</th>
-                                        <th>Descripción</th>
-                                        <th>Monto</th>
-                                        <th>Estado</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="commissionsTableBody">
-                                    <tr><td colspan="6" class="loading-row"><p>Cargando transacciones...</p></td></tr>
-                                </tbody>
+                                <thead><tr><th>Fecha</th><th>Solicitante</th><th>Monto</th><th>Saldo liberado</th><th>Estado fiscal</th><th>Método de pago</th><th>Estado</th><th>Acciones</th></tr></thead>
+                                <tbody id="withdrawalsAdminTableBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <h3 style="color:#fff;margin:0 0 .75rem;">Historial de comisiones y pagos</h3>
+                    <div class="table-container" style="overflow-x:auto;border-radius:15px;border:1px solid rgba(255,255,255,.05);margin-bottom:1.5rem;">
+                        <div class="table-wrapper" style="min-width:900px;">
+                            <table class="courses-table">
+                                <thead><tr><th>Fecha</th><th>Cuenta</th><th>Tipo</th><th>Descripción</th><th>Monto</th><th>Estado</th></tr></thead>
+                                <tbody id="commissionsTableBody"></tbody>
                             </table>
                         </div>
                     </div>
                 </div>
 
-                <!-- SUB-SECTION: Solicitudes de retiro -->
-                <div id="comsub-withdrawals" style="display:none;">
-                    <div class="table-container" style="overflow-x:auto;border-radius:15px;border:1px solid rgba(255,255,255,.05);">
+                <div id="comsub-bonus" style="display:none;">
+                    <div style="margin-bottom:1rem;color:#fff;">Mes a liquidar:
+                        <input type="month" id="bonusMonth" aria-label="Mes a liquidar" onchange="loadBonus()" style="padding:.5rem .8rem;border-radius:10px;background:#15152b;color:#fff;border:1px solid rgba(255,255,255,.2);">
+                    </div>
+                    <div class="table-container" style="overflow-x:auto;border-radius:15px;border:1px solid rgba(255,255,255,.05);margin-bottom:1.5rem;">
                         <div class="table-wrapper" style="min-width:900px;">
                             <table class="courses-table">
-                                <thead>
-                                    <tr>
-                                        <th>Fecha</th>
-                                        <th>Vendedor</th>
-                                        <th>Email</th>
-                                        <th>Monto solicitado</th>
-                                        <th>Saldo Actual</th>
-                                        <th>Estado</th>
-                                        <th>Acciones</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="withdrawalsAdminTableBody">
-                                    <tr><td colspan="7" class="loading-row"><p>Cargando solicitudes...</p></td></tr>
-                                </tbody>
+                                <thead><tr><th>Director que recomendó</th><th>Director recomendado</th><th>Ventas de su red</th><th>Bono 2 %</th><th>Acción</th></tr></thead>
+                                <tbody id="bonusTableBody"></tbody>
                             </table>
                         </div>
                     </div>
@@ -1830,6 +1790,7 @@
     <script src="/admin-membership-texts.js?v=1"></script>
     <script src="/admin-script.js?v=2.7"></script>
     <script src="/admin-metrics.js"></script>
+    <script src="/admin-commissions.js"></script>
 </body>
 
 </html>

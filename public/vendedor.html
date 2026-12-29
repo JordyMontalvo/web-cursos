@@ -993,26 +993,16 @@
         <!-- VIEW: RETIROS                                  -->
         <!-- ============================================== -->
         <section id="viewRetiros" class="seller-view">
-            <!-- Notice Banner as required in PDF -->
-            <div class="seller-info-banner" style="background:rgba(124, 58, 237, 0.08); border-color:rgba(124, 58, 237, 0.25); margin-bottom:2rem;">
-                <div style="display:flex; align-items:center; gap:0.75rem;">
-                    <span style="font-size:1.5rem;">ℹ️</span>
-                    <div>
-                        <strong style="color:#A78BFA; font-size:0.95rem;">Entrada y pantalla preparadas</strong>
-                        <p style="margin:0.25rem 0 0; color:rgba(255,255,255,0.7); font-size:0.85rem;">
-                            La solicitud de retiro y sus reglas de cobro se habilitarán en la siguiente entrega de comisiones y retiros según el cronograma oficial.
-                        </p>
-                    </div>
-                </div>
-            </div>
-
-            <div class="seller-link-banner" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:1.5rem;">
-                <div>
-                    <div style="font-size:0.85rem; font-weight:700; text-transform:uppercase; color:rgba(255,255,255,0.5); letter-spacing:0.04em;">Saldo disponible</div>
-                    <h2 id="retiroBalanceDisplay" style="font-size:2.75rem; font-weight:900; color:#34D399; margin:0.25rem 0;">$ 0.00</h2>
-                    <p style="font-size:0.85rem; color:rgba(255,255,255,0.5); margin:0;">Acumulado por ventas de membresías (solo consulta)</p>
-                </div>
-                <button class="btn-purple-copy" onclick="openWithdrawModal()" style="font-size:1rem; padding:0.9rem 2.25rem;">Solicitar retiro · Próximamente</button>
+            <div class="seller-link-banner">
+                <div style="font-size:0.85rem; font-weight:700; text-transform:uppercase; color:rgba(255,255,255,0.6);">Disponible para retirar</div>
+                <h2 id="retiroBalanceDisplay" style="font-size:2.75rem; font-weight:900; color:#34D399; margin:0.25rem 0;">$ 0.00</h2>
+                <p id="retiroDetail" style="font-size:0.85rem; color:rgba(255,255,255,0.7); margin:0 0 1rem;"></p>
+                <form onsubmit="requestWithdrawal(event)" style="display:flex; gap:.75rem; flex-wrap:wrap;">
+                    <input type="number" id="withdrawAmount" min="0.01" step="0.01" required placeholder="Monto a retirar (USD)" aria-label="Monto a retirar"
+                        style="flex:1; min-width:180px; padding:.8rem 1rem; border-radius:10px; border:1px solid rgba(255,255,255,.2); background:rgba(255,255,255,.06); color:#fff; font-family:inherit;">
+                    <button type="submit" id="btnWithdraw" class="btn-purple-copy">Solicitar retiro</button>
+                </form>
+                <div id="withdrawMsg" role="status" style="margin-top:.75rem; font-size:.875rem;"></div>
             </div>
 
             <h3 style="font-size:1.15rem; font-weight:700; margin-bottom:1rem;">Historial de movimientos</h3>
@@ -1242,26 +1232,7 @@
     </div>
 
     <!-- ============================================== -->
-    <!-- MODAL: SOLICITAR RETIRO (AVISO PDF)            -->
     <!-- ============================================== -->
-    <div id="withdrawModal" class="seller-modal-backdrop" onclick="if(event.target === this) closeWithdrawModal()">
-        <div class="seller-modal" style="max-width:480px; text-align:center;">
-            <div style="width:56px; height:56px; border-radius:50%; background:rgba(124, 58, 237, 0.15); border:1px solid rgba(124, 58, 237, 0.3); display:flex; align-items:center; justify-content:center; margin:0 auto 1.25rem auto;">
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="2">
-                    <rect x="2" y="4" width="20" height="16" rx="2"></rect>
-                    <line x1="12" y1="8" x2="12" y2="16"></line>
-                    <line x1="8" y1="12" x2="16" y2="12"></line>
-                </svg>
-            </div>
-            <h3 style="font-size:1.35rem; font-weight:800; margin-bottom:0.75rem;">Apartado de Retiros Preparado</h3>
-            <p style="font-size:0.9rem; color:rgba(255,255,255,0.65); line-height:1.6; margin-bottom:1.75rem;">
-                La solicitud de retiro y sus reglas de pago (mínimos, cuenta de abono y plazos de liquidación) se habilitarán en la siguiente fase de <strong>"Comisiones y retiros"</strong> conforme a las especificaciones oficiales.
-            </p>
-            <button class="btn-purple-copy" onclick="closeWithdrawModal()" style="width:100%; padding:0.85rem;">
-                Entendido
-            </button>
-        </div>
-    </div>
 
     <!-- Scripts -->
     <script src="/config.js?v=2.5"></script>
@@ -1413,7 +1384,6 @@
                     if (isDirector) {
                         document.getElementById('inviteSellerLinkInput').value = `${PUBLIC_SITE_URL}/registro/vendedor?ref=${code}`;
                     }
-                    document.getElementById('retiroBalanceDisplay').textContent = `$ ${(currentSeller.balance || 0).toFixed(2)}`;
 
                     if (currentSeller.name) {
                         document.getElementById('sellerHeaderName').textContent = `${currentSeller.name} ${currentSeller.lastName || ''}`.trim();
@@ -1631,23 +1601,24 @@
                     headers: { 'Authorization': `Bearer ${token}` }
                 });
                 const data = await res.json();
+                if (data.success) showBalance(data);
 
                 const tbody = document.getElementById('transactionsTableBody');
                 if (data.success && data.transactions && data.transactions.length > 0) {
                     tbody.innerHTML = data.transactions.map(t => {
-                        const isComm = t.type === 'commission';
-                        const statusColor = (t.status === 'completed' || t.status === 'approved') ? '#34D399' : (t.status === 'pending' ? '#FBBF24' : '#EF4444');
+                        const plus = t.type === 'commission';
+                        const type = plus ? 'COMISIÓN' : t.type === 'reversal' ? 'REEMBOLSO' : 'RETIRO';
+                        const [state, color] = plus ? (t.held ? ['En garantía', '#FBBF24'] : ['Disponible', '#34D399'])
+                            : t.type === 'reversal' ? ['Descontada', '#F87171']
+                            : t.status === 'pending' ? ['Solicitado', '#FBBF24']
+                            : t.status === 'rejected' ? ['Rechazado', '#F87171'] : ['Pagado', '#60A5FA'];
                         return `
                             <tr>
                                 <td>${new Date(t.createdAt).toLocaleString()}</td>
-                                <td><strong style="color:${isComm ? '#34D399' : '#60A5FA'};">${isComm ? 'COMISIÓN' : 'RETIRO'}</strong></td>
+                                <td><strong style="color:${plus ? '#34D399' : '#60A5FA'};">${type}</strong></td>
                                 <td>${escapeHtml(t.description || 'Movimiento de cuenta')}</td>
-                                <td style="font-weight:800; color:${isComm ? '#34D399' : '#EF4444'};">${isComm ? '+' : '-'} $ ${(t.amount || 0).toFixed(2)}</td>
-                                <td>
-                                    <span style="font-size:0.75rem; font-weight:700; text-transform:uppercase; padding:0.25rem 0.6rem; border-radius:6px; background:${statusColor}22; color:${statusColor}; border:1px solid ${statusColor}44;">
-                                        ${escapeHtml(t.status || '')}
-                                    </span>
-                                </td>
+                                <td style="font-weight:800; color:${plus ? '#34D399' : '#F87171'};">${plus ? '+' : '-'} $ ${(t.amount || 0).toFixed(2)}</td>
+                                <td><span style="white-space:nowrap; font-size:0.75rem; font-weight:700; padding:0.25rem 0.6rem; border-radius:6px; background:${color}22; color:${color}; border:1px solid ${color}44;">${state}</span></td>
                             </tr>
                         `;
                     }).join('');
@@ -1659,14 +1630,35 @@
             }
         }
 
-        // Modal: Retiros
-        function openWithdrawModal() {
-            document.getElementById('withdrawModal').style.display = 'flex';
+        function showBalance(b) {
+            document.getElementById('retiroBalanceDisplay').textContent = `$ ${Number(b.available).toFixed(2)}`;
+            document.getElementById('retiroDetail').textContent = `Balance total $ ${Number(b.balance).toFixed(2)} · En garantía $ ${Number(b.held).toFixed(2)} (se libera a los ${b.holdDays} días del cobro) · Ya solicitado $ ${Number(b.requested).toFixed(2)}`;
+            document.getElementById('btnWithdraw').disabled = !(b.available > 0);
         }
 
-        function closeWithdrawModal() {
-            document.getElementById('withdrawModal').style.display = 'none';
+        async function requestWithdrawal(event) {
+            event.preventDefault();
+            const msg = document.getElementById('withdrawMsg');
+            const button = document.getElementById('btnWithdraw');
+            button.disabled = true;
+            try {
+                const res = await fetch(apiUrl('/api/seller/withdraw'), {
+                    method: 'POST',
+                    headers: authHeaders({ 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({ amount: Number(document.getElementById('withdrawAmount').value) })
+                });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.message);
+                msg.style.color = '#6EE7B7';
+                msg.textContent = 'Solicitud enviada. La empresa la revisará.';
+                event.target.reset();
+            } catch (err) {
+                msg.style.color = '#FCA5A5';
+                msg.textContent = err.message || 'No se pudo enviar la solicitud.';
+            }
+            await loadTransactions();
         }
+
 
         // Load Profile
         async function loadProfile() {
@@ -1814,7 +1806,7 @@
                 if (!data.success) return;
                 const m = data.metrics;
                 const usd = n => `$ ${Number(n).toFixed(2)}`;
-                const cards = [['Ventas cerradas', `${m.salesCount} · ${usd(m.salesTotal)}`], ['Suscriptores activos', m.activeSubscribers], ['Balance (USD)', usd(m.balance)]];
+                const cards = [['Ventas cerradas', `${m.salesCount} · ${usd(m.salesTotal)}`], ['Suscriptores activos', m.activeSubscribers], ['Balance (USD)', usd(m.balance)], ['Disponible', usd(m.available)], ['En garantía', usd(m.held)]];
                 if (isDirector) cards.push(['Comisiones directas', usd(m.directCommissions)], ['Comisiones de equipo', usd(m.teamCommissions)], ['Ventas del equipo', `${m.teamSalesCount} · ${usd(m.teamSalesTotal)}`]);
                 document.getElementById('liveMetrics').innerHTML = cards.map(([label, value]) =>
                     `<div style="background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:1rem;"><div style="font-size:.75rem;color:#E5E7EB;">${label}</div><strong style="font-size:1.25rem;">${value}</strong></div>`).join('');
@@ -1823,7 +1815,6 @@
                         `<li style="padding:.4rem 0;border-bottom:1px solid rgba(255,255,255,.1);">${new Date(a.date).toLocaleDateString('es-PE')} · ${escapeHtml(a.seller)} · ${escapeHtml(a.plan)} · <strong>${usd(a.amount)}</strong></li>`).join('')
                         || '<li style="color:#E5E7EB;">Todavía no hay ventas.</li>';
                 }
-                document.getElementById('retiroBalanceDisplay').textContent = usd(m.balance);
             } catch { /* se reintenta en la próxima actualización */ }
         }
 

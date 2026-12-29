@@ -376,6 +376,84 @@ async function run() {
     const { getPanelMetrics } = require('../lib/salesMetrics');
     const panel = await getPanelMetrics(bossAfter);
     check('se ve como comisión de equipo, no directa', panel.teamCommissions === 5 && panel.directCommissions === 0, panel);
+
+    console.log('\nTabla oficial de comisiones, reembolsos y retiros');
+    const rulePlans = {};
+    for (const [key, days, price] of [['mensual', 30, 10], ['anual', 365, 100], ['trianual', 1095, 180]]) {
+        rulePlans[key] = await db.membership.create({ data: { name: 'Tabla ' + key, price, durationDays: days, stripePriceId: 'price_tabla_' + key, isActive: false } });
+    }
+    let n = 0;
+    const account = (role, extra = {}) => db.user.create({ data: { name: 'Cuenta', email: `tabla${++n}@iatibet.test`, role, sellerCode: 'TABLA' + n, ...extra } });
+    const dir = await account('director');
+    const sel = await account('vendedor', { referredById: dir.id });
+    const balanceOf = async (u) => Number((await db.user.findUnique({ where: { id: u.id } })).sellerBalance);
+    const newClient = async (owner) => account('user', { referredById: owner.id, sellerCode: null, stripeCustomerId: 'cus_tabla' + n });
+    const charge = async (client, key) => {
+        const id = 'in_tabla' + (++n);
+        const before = { sel: await balanceOf(sel), dir: await balanceOf(dir) };
+        await processStripeEvent({ id: 'evt_' + id, type: 'invoice.paid', data: { object: { id, customer: client.stripeCustomerId, charge: 'ch_' + id, amount_paid: Number(rulePlans[key].price) * 100, currency: 'usd', billing_reason: 'subscription_cycle', lines: { data: [{ price: { id: rulePlans[key].stripePriceId } }] } } } });
+        return { id, sel: Math.round((await balanceOf(sel) - before.sel) * 100) / 100, dir: Math.round((await balanceOf(dir) - before.dir) * 100) / 100 };
+    };
+
+    const a = await newClient(sel);
+    let r = await charge(a, 'mensual');
+    check('vendedor: mensual nueva 50 %', r.sel === 5 && r.dir === 0.5, r);
+    r = await charge(a, 'mensual');
+    check('vendedor: renovación mensual 0 %, equipo 5 %', r.sel === 0 && r.dir === 0.5, r);
+    r = await charge(a, 'anual');
+    check('vendedor: upgrade a anual 30 %', r.sel === 30 && r.dir === 5, r);
+    r = await charge(a, 'anual');
+    check('vendedor: renovación anual 5 %', r.sel === 5, r);
+    r = await charge(a, 'mensual');
+    check('vendedor: baja a mensual 0 %', r.sel === 0, r);
+    const b = await newClient(sel);
+    const tri = await charge(b, 'trianual');
+    check('vendedor: trianual nueva 30 %', tri.sel === 54 && tri.dir === 9, tri);
+    r = await charge(b, 'trianual');
+    check('vendedor: renovación trianual 5 %', r.sel === 9, r);
+    const c = await newClient(dir);
+    r = await charge(c, 'mensual');
+    check('director: venta propia 30 %', r.dir === 3, r);
+    r = await charge(c, 'mensual');
+    check('director: renovación 5 %', r.dir === 0.5, r);
+    r = await charge(c, 'trianual');
+    check('director: upgrade 30 %', r.dir === 54, r);
+
+    const { getBalance } = require('../lib/commissions');
+    let money = await getBalance(sel.id);
+    check('lo recién cobrado queda en garantía', money.balance === 103 && money.held === 103 && money.available === 0, money);
+    const refund = (amount) => processStripeEvent({ id: 'evt_ref_' + (++n), type: 'charge.refunded', data: { object: { id: 'ch_' + tri.id, invoice: tri.id, customer: b.stripeCustomerId, amount: 18000, amount_refunded: amount, currency: 'usd' } } });
+    await refund(9000);
+    check('reembolso parcial descuenta la mitad', await balanceOf(sel) === 76, await balanceOf(sel));
+    await refund(18000);
+    check('reembolso total descuenta el resto, sin repetir', await balanceOf(sel) === 49, await balanceOf(sel));
+    money = await getBalance(sel.id);
+    check('lo devuelto sale de la garantía', money.held === 49 && money.available === 0, money);
+
+    // Retiros: cuenta creada por registro, con las comisiones ya fuera de garantía
+    const payee = await db.user.findUnique({ where: { email: 'clave@iatibet.test' } });
+    await db.user.update({ where: { id: payee.id }, data: { sellerBalance: 60, payoutName: '', payoutEmail: '' } });
+    await db.userSession.deleteMany({ where: { userId: payee.id } });
+    await db.taxProfile.deleteMany({ where: { userId: payee.id } });
+    await db.transaction.deleteMany({ where: { userId: payee.id } });
+    const payeeToken = (await api('POST', '/api/auth/login', { email: 'clave@iatibet.test', password: NEW_PASS })).data?.token;
+    if (payeeToken) {
+        await expect('retiro sin TAX rechazado', 400, 'POST', '/api/seller/withdraw', { amount: 10 }, payeeToken);
+        await db.taxProfile.create({ data: { userId: payee.id, role: 'vendedor', legalName: 'X', citizenshipCountry: 'Perú', taxId: '1', street: 'a', city: 'b', state: 'c', postalCode: '1', accountEmail: 'clave@iatibet.test', signature: 'X', signedAt: new Date(), declarationText: 'x', declarationVersion: '1', ipAddress: '127.0.0.1', usExclusionConfirmed: true, truthCertified: true } });
+        await expect('retiro sin datos de cobro rechazado', 400, 'POST', '/api/seller/withdraw', { amount: 10 }, payeeToken);
+        await db.user.update({ where: { id: payee.id }, data: { payoutName: 'X', payoutCountry: 'Perú', payoutEmail: 'x@iatibet.test', payoutUpdatedAt: new Date() } });
+        await expect('retiro mayor que lo disponible rechazado', 400, 'POST', '/api/seller/withdraw', { amount: 61 }, payeeToken);
+        await expect('solicitar retiro', 201, 'POST', '/api/seller/withdraw', { amount: 40 }, payeeToken);
+        await expect('lo solicitado queda reservado', 400, 'POST', '/api/seller/withdraw', { amount: 30 }, payeeToken);
+        const list = await expect('retiros en el administrador', 200, 'GET', '/api/admin-users/withdrawals', null, at);
+        const row = list.withdrawals?.find((w) => w.status === 'pending' && w.userId?._id === payee.id);
+        check('con estado fiscal y método de pago', row?.userId.taxCompleted === true && row.userId.payout?.email === 'x@iatibet.test', row);
+        await expect('aprobar retiro', 200, 'PUT', '/api/admin-users/withdrawals', { transactionId: row?._id, status: 'approved' }, at);
+        await expect('no se aprueba dos veces', 400, 'PUT', '/api/admin-users/withdrawals', { transactionId: row?._id, status: 'approved' }, at);
+        check('el balance baja al aprobar', await balanceOf(payee) === 20, await balanceOf(payee));
+    } else {
+        check('el vendedor de prueba inicia sesión', false);
+    }
     await require('../lib/prisma').prisma.$disconnect();
 
     console.log('\nPermisos: estas acciones deben rechazarse');

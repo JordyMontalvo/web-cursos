@@ -70,6 +70,7 @@ const {
     getPersonalMonthlySales
 } = require('./lib/salesAccounts');
 const { getPanelMetrics, getCompanyMetrics, creditLeadershipBonus } = require('./lib/salesMetrics');
+const { RATES, TEAM_PCT, getBalance, isHeld, lockAccount } = require('./lib/commissions');
 const { getLegalDocument, listLegalDocuments, saveLegalDocument } = require('./lib/legalDocs');
 const { getTaxStatus, submitTaxProfile, getTaxConstancy, clientIp: taxClientIp } = require('./lib/taxProfiles');
 
@@ -1369,18 +1370,13 @@ app.put('/api/admin/users/:id/membership', authMiddleware, adminMiddleware, asyn
 app.get('/api/admin-users/transactions', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         const list = await prisma.transaction.findMany({
-            include: { user: { select: { id: true, name: true, lastName: true, email: true } } },
+            include: { user: { select: { id: true, name: true, lastName: true, email: true, role: true } } },
             orderBy: { createdAt: 'desc' }
         });
         const transactions = list.map((t) => ({
             ...serializeTransaction(t),
-            userId: t.user ? {
-                _id: t.user.id,
-                id: t.user.id,
-                name: t.user.name,
-                lastName: t.user.lastName,
-                email: t.user.email
-            } : null
+            held: isHeld(t),
+            userId: t.user ? { _id: t.user.id, id: t.user.id, name: t.user.name, lastName: t.user.lastName, email: t.user.email, role: t.user.role } : null
         }));
         res.json({ success: true, transactions });
     } catch (error) {
@@ -1392,18 +1388,16 @@ app.get('/api/admin-users/withdrawals', authMiddleware, adminMiddleware, async (
     try {
         const list = await prisma.transaction.findMany({
             where: { type: 'withdrawal' },
-            include: { user: { select: { id: true, name: true, lastName: true, email: true, sellerBalance: true } } },
+            include: { user: { include: { taxProfile: { select: { id: true } } } } },
             orderBy: { createdAt: 'desc' }
         });
+        const balances = new Map();
+        for (const id of new Set(list.map((t) => t.userId))) balances.set(id, await getBalance(id));
         const withdrawals = list.map((t) => ({
             ...serializeTransaction(t),
             userId: t.user ? {
-                _id: t.user.id,
-                id: t.user.id,
-                name: t.user.name,
-                lastName: t.user.lastName,
-                email: t.user.email,
-                sellerBalance: Number(t.user.sellerBalance || 0)
+                _id: t.user.id, id: t.user.id, name: t.user.name, lastName: t.user.lastName, email: t.user.email, role: t.user.role,
+                taxCompleted: Boolean(t.user.taxProfile), payout: serializePayout(t.user), ...balances.get(t.userId)
             } : null
         }));
         res.json({ success: true, withdrawals });
@@ -1418,35 +1412,26 @@ app.put('/api/admin-users/withdrawals', authMiddleware, adminMiddleware, async (
         if (!isUuid(transactionId) || !['approved', 'rejected'].includes(status)) {
             return res.status(400).json({ success: false, message: 'Datos de retiro inválidos' });
         }
+        const found = await prisma.transaction.findUnique({ where: { id: transactionId } });
+        if (!found || found.type !== 'withdrawal') return res.status(404).json({ success: false, message: 'Retiro no encontrado' });
 
-        const result = await prisma.$transaction(async (tx) => {
-            const trans = await tx.transaction.findUnique({ where: { id: transactionId } });
-            if (!trans || trans.type !== 'withdrawal') {
-                return { status: 404, body: { success: false, message: 'Retiro no encontrado' } };
-            }
-            if (trans.status !== 'pending') {
-                return { status: 400, body: { success: false, message: 'La solicitud ya fue procesada' } };
-            }
-            const seller = await tx.user.findUnique({ where: { id: trans.userId } });
-            if (!seller) {
-                return { status: 404, body: { success: false, message: 'Vendedor no encontrado' } };
-            }
+        const error = await prisma.$transaction(async (tx) => {
+            await lockAccount(tx, found.userId);
+            const trans = await tx.transaction.findUnique({ where: { id: found.id } });
+            if (trans.status !== 'pending') return 'La solicitud ya fue procesada';
             if (status === 'approved') {
-                if (Number(seller.sellerBalance || 0) < Number(trans.amount || 0)) {
-                    return { status: 400, body: { success: false, message: 'Saldo insuficiente del vendedor' } };
-                }
-                await tx.user.update({
-                    where: { id: seller.id },
-                    data: { sellerBalance: { decrement: trans.amount } }
-                });
+                const seller = await tx.user.findUnique({ where: { id: trans.userId }, include: { taxProfile: { select: { id: true } } } });
+                if (!seller.taxProfile) return 'Falta su información fiscal (TAX).';
+                if (!serializePayout(seller)) return 'Falta que registre sus datos de cobro.';
+                const { balance, held } = await getBalance(seller.id, tx);
+                if (Number(trans.amount) > balance - held) return 'El saldo disponible ya no alcanza (hubo un reembolso o hay comisiones en garantía).';
+                await tx.user.update({ where: { id: seller.id }, data: { sellerBalance: { decrement: trans.amount } } });
             }
-            await tx.transaction.update({
-                where: { id: trans.id },
-                data: { status }
-            });
-            return { status: 200, body: { success: true, message: 'Retiro actualizado' } };
+            await tx.transaction.update({ where: { id: trans.id }, data: { status } });
+            return null;
         });
-        return res.status(result.status).json(result.body);
+        if (error) return res.status(400).json({ success: false, message: error });
+        res.json({ success: true, message: 'Retiro actualizado' });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error procesando retiro' });
     }
@@ -2065,6 +2050,10 @@ app.put('/api/admin/directores/:id/mentor', authMiddleware, adminMiddleware, asy
     }
 });
 
+app.get('/api/seller/commission-rates', authMiddleware, sellerMiddleware, (req, res) => {
+    res.json({ success: true, rates: RATES[req.user.role], teamPct: req.user.role === 'director' ? TEAM_PCT : 0 });
+});
+
 app.get('/api/seller/payout', authMiddleware, sellerMiddleware, async (req, res) => {
     try {
         const user = await prisma.user.findUnique({ where: { id: req.user.id } });
@@ -2115,18 +2104,37 @@ app.get('/api/seller/monthly-summary', authMiddleware, sellerMiddleware, async (
 
 app.get('/api/seller/transactions', authMiddleware, sellerMiddleware, async (req, res) => {
     try {
-        const list = await prisma.transaction.findMany({
-            where: { userId: req.user.id },
-            orderBy: { createdAt: 'desc' }
+        const list = await prisma.transaction.findMany({ where: { userId: req.user.id }, orderBy: { createdAt: 'desc' } });
+        res.json({
+            success: true,
+            transactions: list.map((t) => ({ ...serializeTransaction(t), held: isHeld(t) })),
+            ...(await getBalance(req.user.id))
         });
-        res.json({ success: true, transactions: list.map(serializeTransaction) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error' });
+        res.status(500).json({ success: false, message: 'Error al obtener los movimientos.' });
     }
 });
 
-app.post('/api/seller/withdraw', authMiddleware, sellerMiddleware, (req, res) => {
-    res.status(501).json({ success: false, message: 'Solicitudes de retiro próximamente disponibles.' });
+app.post('/api/seller/withdraw', authMiddleware, sellerMiddleware, async (req, res) => {
+    try {
+        const amount = Math.round(Number(req.body?.amount) * 100) / 100;
+        if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ success: false, message: 'Escribe un monto mayor que cero.' });
+        const user = await prisma.user.findUnique({ where: { id: req.user.id }, include: { taxProfile: { select: { id: true } } } });
+        if (!user.taxProfile) return res.status(400).json({ success: false, message: 'Primero completa tu información fiscal (TAX) en Mi perfil.' });
+        if (!serializePayout(user)) return res.status(400).json({ success: false, message: 'Primero guarda tus datos de cobro en Mi perfil.' });
+
+        const error = await prisma.$transaction(async (tx) => {
+            await lockAccount(tx, user.id);
+            const { available } = await getBalance(user.id, tx);
+            if (amount > available) return `El monto supera tu saldo disponible ($ ${available.toFixed(2)}).`;
+            await tx.transaction.create({ data: { userId: user.id, type: 'withdrawal', amount, status: 'pending', description: 'Solicitud de retiro' } });
+            return null;
+        });
+        if (error) return res.status(400).json({ success: false, message: error });
+        res.status(201).json({ success: true });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al enviar la solicitud.' });
+    }
 });
 
 app.get('/api/admin/vendedores', authMiddleware, adminMiddleware, async (req, res) => {
@@ -2183,7 +2191,7 @@ app.get('/api/admin/vendedores/:id/detail', authMiddleware, adminMiddleware, asy
         const t = user.taxProfile;
         res.json({
             success: true,
-            balance: Number(user.sellerBalance || 0),
+            ...(await getBalance(user.id)),
             payout: serializePayout(user),
             tax: t ? {
                 legalName: t.legalName, citizenshipCountry: t.citizenshipCountry, taxId: t.taxId,
@@ -2209,6 +2217,8 @@ app.post('/api/admin/vendedores/:id/payouts', authMiddleware, adminMiddleware, a
         if (!method) return res.status(400).json({ success: false, message: 'Indica el método de pago.' });
 
         const balance = await prisma.$transaction(async (tx) => {
+            await lockAccount(tx, user.id);
+            if (amount > (await getBalance(user.id, tx)).available) return null;
             // La condición evita pagar más que el saldo, incluso con dos pagos a la vez
             const changed = await tx.user.updateMany({ where: { id: user.id, sellerBalance: { gte: amount } }, data: { sellerBalance: { decrement: amount } } });
             if (!changed.count) return null;
@@ -2218,7 +2228,7 @@ app.post('/api/admin/vendedores/:id/payouts', authMiddleware, adminMiddleware, a
             const after = await tx.user.findUnique({ where: { id: user.id }, select: { sellerBalance: true } });
             return Number(after.sellerBalance || 0);
         });
-        if (balance === null) return res.status(400).json({ success: false, message: 'El monto supera el balance disponible.' });
+        if (balance === null) return res.status(400).json({ success: false, message: 'El monto supera el saldo disponible (revisa lo que está en garantía o ya solicitado).' });
         res.status(201).json({ success: true, balance });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error al registrar el pago' });
