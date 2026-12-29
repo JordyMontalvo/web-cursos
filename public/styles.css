@@ -2353,3 +2353,20 @@ body {
   color: rgba(255, 255, 255, 0.35);
   text-align: center;
 }
+/* Mensaje de bienvenida de la portada */
+.welcome-block {
+  background: #0A0A15;
+  padding: 0.25rem 1.25rem 1.25rem;
+}
+
+.welcome-block p {
+  max-width: 800px;
+  margin: 0 auto;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.8);
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: clamp(0.9rem, 2vw, 1rem);
+  line-height: 1.7;
+}

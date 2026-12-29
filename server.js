@@ -1086,8 +1086,8 @@ app.post('/api/admin/users', authMiddleware, adminMiddleware, async (req, res) =
 app.put('/api/admin/users/:id/membership', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
-        const { membershipId, durationDays, revoke } = req.body || {};
-        if (revoke) {
+        const { membershipId, durationDays, revoke, action } = req.body || {};
+        if (revoke || action === 'revoke') { // el panel envía action: 'revoke'
             const updated = await prisma.user.update({
                 where: { id: req.params.id },
                 data: { activeMembershipId: null, membershipPlan: null, membershipExpiresAt: null, membershipAutoRenew: false }
@@ -1322,7 +1322,8 @@ app.delete('/api/courses/:courseId/chapters/:chapterId', authMiddleware, adminMi
     }
 });
 
-app.post('/api/courses/:courseId/chapters/:chapterId/episodes', authMiddleware, adminMiddleware, async (req, res) => {
+// El panel usa la dirección terminada en /new
+app.post(['/api/courses/:courseId/chapters/:chapterId/episodes', '/api/courses/:courseId/chapters/:chapterId/episodes/new'], authMiddleware, adminMiddleware, async (req, res) => {
     try {
         if (!isUuid(req.params.chapterId)) return res.status(400).json({ success: false, message: 'ID inválido' });
         const { title, videoUrl, bunnyVideoId, bunnyLibraryId, duration, description, thumbnail, order } = req.body || {};

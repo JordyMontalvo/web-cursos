@@ -226,6 +226,19 @@
                     </div>
 
                     <div style="background:rgba(255,255,255,0.02); border-bottom:1px solid rgba(255,255,255,0.05); padding:1.5rem;">
+                        <h3 style="font-size:1.1rem;font-weight:700;margin-bottom:0.5rem;color:#fff;">👋 Mensaje de bienvenida</h3>
+                        <p style="color:rgba(255,255,255,0.6);font-size:0.875rem;margin-bottom:1rem;">Aparece en la página principal, justo debajo del video y su título. Déjalo vacío y guarda para ocultarlo.</p>
+                        <form id="welcomeForm" style="display:flex;flex-direction:column;gap:0.75rem;">
+                            <textarea id="welcomeInput" rows="7" maxlength="2000" disabled aria-label="Mensaje de bienvenida" placeholder="Cargando..."
+                                style="width:100%;box-sizing:border-box;padding:0.75rem 1rem;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:8px;color:#fff;resize:vertical;font-family:inherit;line-height:1.6;"></textarea>
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+                                <span id="welcomeCount" style="font-size:0.8rem;color:rgba(255,255,255,0.55);">0 / 2000</span>
+                                <button type="submit" class="btn-primary" disabled>Guardar mensaje</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div style="background:rgba(255,255,255,0.02); border-bottom:1px solid rgba(255,255,255,0.05); padding:1.5rem;">
                         <h3 style="font-size:1.1rem;font-weight:700;margin-bottom:1rem;color:#fff;">🎥 Video de Presentación</h3>
                         <p style="color:rgba(255,255,255,0.6);font-size:0.875rem;margin-bottom:1rem;">Ingresa el enlace del video (Ej. YouTube) que aparecerá debajo del carrusel en la página principal.</p>
                         <form id="settingsForm" onsubmit="saveSettings(event)" style="display:flex;flex-direction:column;gap:1rem;">
@@ -1739,6 +1752,7 @@
     <script src="/config.js?v=2.2"></script>
     <script src="/legal-text.js?v=1"></script>
     <script src="/admin-legal.js?v=5"></script>
+    <script src="/admin-welcome.js?v=1"></script>
     <script src="/admin-script.js?v=2.7"></script>
 </body>
 

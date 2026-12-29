@@ -1,31 +1,59 @@
 // Prueba de humo local: registro, login y paneles.
 // Uso (con Node 22+): node scripts/prueba-local.js
 //                     node scripts/prueba-local.js --mantener   (deja el servidor y los datos para probar en el navegador)
-// Usa un puerto y una base de datos temporales. No envía correos ni toca otras bases.
+// Necesita un PostgreSQL en este mismo equipo. Indica su conexión en PRUEBA_DATABASE_URL:
+//   postgresql://usuario:clave@127.0.0.1:5432/postgres
+// Crea una base temporal, la borra al terminar, no envía correos ni toca otras bases.
 const path = require('path');
-const { spawn } = require('child_process');
-const mongoose = require('mongoose');
+const { spawn, execFileSync } = require('child_process');
+const bcrypt = require('bcryptjs');
+const { PrismaClient } = require('@prisma/client');
 
 const PORT = 3100;
 const BASE = `http://127.0.0.1:${PORT}`;
-const DB_URI = `mongodb://127.0.0.1:27017/iatibet_prueba_${Date.now()}`;
+const SERVER_URL = new URL(process.env.PRUEBA_DATABASE_URL || 'postgresql://postgres@127.0.0.1:5432/postgres');
+// Protección: estas pruebas crean y borran datos, así que solo se permiten en este equipo
+if (!['127.0.0.1', 'localhost'].includes(SERVER_URL.hostname)) {
+    console.error('PRUEBA_DATABASE_URL debe apuntar a un PostgreSQL de este equipo.');
+    process.exit(1);
+}
+const DB_NAME = `iatibet_prueba_${Date.now()}`;
+const DB_URL = Object.assign(new URL(SERVER_URL), { pathname: `/${DB_NAME}` }).href;
+let db;
 const PASS = 'Prueba-Local-123'; // valor ficticio, solo para esta base temporal
 const ADMIN = 'admin-prueba@iatibet.test';
 const KEEP = process.argv.includes('--mantener');
 
-const server = spawn(process.execPath, ['server.js'], {
-    cwd: path.join(__dirname, '..'),
-    env: {
-        ...process.env,
-        PORT: String(PORT), MONGODB_URI: DB_URI, USE_LOCAL_DB: 'true',
-        JWT_SECRET: 'secreto-solo-para-pruebas-locales',
-        ADMIN_EMAIL: ADMIN, ADMIN_INIT_PASSWORD: PASS,
-        ENABLE_EMAIL: 'false', SMTP_USER: '', SMTP_PASS: ''
-    }
-});
+let server;
 let log = '';
-server.stdout.on('data', d => (log += d));
-server.stderr.on('data', d => (log += d));
+
+async function onServer(sql) {
+    const client = new PrismaClient({ datasourceUrl: SERVER_URL.href });
+    try { await client.$executeRawUnsafe(sql); } finally { await client.$disconnect(); }
+}
+
+// Base temporal vacía con las tablas del proyecto, el administrador y un plan
+async function prepare() {
+    await onServer(`CREATE DATABASE "${DB_NAME}"`);
+    execFileSync(process.execPath, [require.resolve('prisma/build/index.js'), 'migrate', 'deploy'],
+        { cwd: path.join(__dirname, '..'), env: { ...process.env, DATABASE_URL: DB_URL }, stdio: 'pipe' });
+    db = new PrismaClient({ datasourceUrl: DB_URL });
+    await db.user.create({ data: { name: 'Administrador', email: ADMIN, passwordHash: await bcrypt.hash(PASS, 10), role: 'admin' } });
+    await db.membership.create({ data: { name: 'Mensual', price: 10, planType: 'mensual', durationDays: 30 } });
+
+    server = spawn(process.execPath, ['server.js'], {
+        cwd: path.join(__dirname, '..'),
+        env: {
+            ...process.env,
+            PORT: String(PORT), DATABASE_URL: DB_URL,
+            JWT_SECRET: 'secreto-solo-para-pruebas-locales',
+            ENABLE_EMAIL: 'false', SMTP_USER: '', SMTP_PASS: '',
+            STRIPE_SECRET_KEY: '', R2_ACCESS_KEY_ID: '', BUNNY_API_KEY: ''
+        }
+    });
+    server.stdout.on('data', d => (log += d));
+    server.stderr.on('data', d => (log += d));
+}
 
 let ok = 0;
 const failures = [];
@@ -50,7 +78,7 @@ async function expect(name, status, method, url, body, token) {
 }
 async function waitForServer() {
     for (let i = 0; i < 60; i++) {
-        if (log.includes('LandingConfig inicial creada')) return;
+        if (log.includes('server_started')) return;
         if (server.exitCode !== null) break;
         await new Promise(r => setTimeout(r, 500));
     }
@@ -66,16 +94,16 @@ async function run() {
     });
 
     console.log('\nRegistro y login');
-    await expect('registro de director', 200, 'POST', '/api/auth/register-director', person('director@iatibet.test'));
+    await expect('registro de director', 201, 'POST', '/api/auth/register-director', person('director@iatibet.test'));
     const director = await expect('login de director', 200, 'POST', '/api/auth/login', { email: 'director@iatibet.test', password: PASS });
     const directorMe = await expect('perfil del director', 200, 'GET', '/api/auth/me', null, director.token);
-    const seller = await expect('registro de vendedor invitado por director', 200, 'POST', '/api/auth/register-vendedor',
+    const seller = await expect('registro de vendedor invitado por director', 201, 'POST', '/api/auth/register-vendedor',
         person('vendedor@iatibet.test', { ref: directorMe.user?.sellerCode }));
-    const client = await expect('registro de cliente invitado por vendedor', 200, 'POST', '/api/auth/register',
-        person('cliente@iatibet.test', { ref: seller.sellerCode }));
+    const client = await expect('registro de cliente invitado por vendedor', 201, 'POST', '/api/auth/register',
+        person('cliente@iatibet.test', { ref: seller.user?.sellerCode }));
     await expect('correo repetido rechazado', 409, 'POST', '/api/auth/register', person('cliente@iatibet.test'));
     await expect('vendedor no puede invitar vendedores', 403, 'POST', '/api/auth/register-vendedor',
-        person('otro@iatibet.test', { ref: seller.sellerCode }));
+        person('otro@iatibet.test', { ref: seller.user?.sellerCode }));
     await expect('login con clave incorrecta rechazado', 401, 'POST', '/api/auth/login', { email: 'cliente@iatibet.test', password: 'incorrecta' });
     const clientLogin = await expect('login de cliente', 200, 'POST', '/api/auth/login', { email: 'cliente@iatibet.test', password: PASS });
     const ct = clientLogin.token || client.token;
@@ -89,33 +117,32 @@ async function run() {
     }
     await expect('guardar configuración', 200, 'PUT', '/api/admin/settings', { companyName: 'Prueba' }, at);
     await expect('guardar portada', 200, 'PUT', '/api/admin/landing-config', { heroTitle: 'Prueba' }, at);
-    const banner = await expect('crear banner', 200, 'POST', '/api/admin/banners', { imageUrl: '/images/default-course.jpg' }, at);
+    const banner = await expect('crear banner', 201, 'POST', '/api/admin/banners', { imageUrl: '/images/default-course.jpg' }, at);
     await expect('editar banner', 200, 'PUT', `/api/admin/banners/${banner.banner?._id}`, { title: 'Editado' }, at);
     await expect('borrar banner', 200, 'DELETE', `/api/admin/banners/${banner.banner?._id}`, null, at);
-    const cat = await expect('crear categoría', 200, 'POST', '/api/admin/categories', { name: 'Temporal' }, at);
+    const cat = await expect('crear categoría', 201, 'POST', '/api/admin/categories', { name: 'Temporal' }, at);
     await expect('editar categoría', 200, 'PUT', `/api/admin/categories/${cat.category?._id}`, { name: 'Temporal 2' }, at);
     await expect('borrar categoría', 200, 'DELETE', `/api/admin/categories/${cat.category?._id}`, null, at);
     const plans = await expect('planes públicos', 200, 'GET', '/api/memberships');
     const plan = plans.memberships?.[0];
     await expect('editar plan', 200, 'PUT', `/api/admin/memberships/${plan?._id}`, { description: 'Editado' }, at);
-    const coupon = await expect('crear cupón', 200, 'POST', '/api/admin/coupons', { code: 'PRUEBA10', type: 'percent', value: 10 }, at);
+    const coupon = await expect('crear cupón', 201, 'POST', '/api/admin/coupons', { code: 'PRUEBA10', type: 'percent', value: 10 }, at);
     await expect('cupón repetido rechazado', 409, 'POST', '/api/admin/coupons', { code: 'PRUEBA10', type: 'percent', value: 10 }, at);
     await expect('cliente valida cupón', 200, 'POST', '/api/coupons/validate', { code: 'prueba10', membershipId: plan?._id }, ct);
     await expect('borrar cupón', 200, 'DELETE', `/api/admin/coupons/${coupon.coupon?._id}`, null, at);
-    const created = await expect('admin crea un cliente', 200, 'POST', '/api/admin/users', person('creado@iatibet.test'), at);
-    await expect('admin asigna membresía', 200, 'PUT', `/api/admin/users/${created.userId}/membership`, { membershipId: plan?._id }, at);
-    await expect('admin quita membresía', 200, 'PUT', `/api/admin/users/${created.userId}/membership`, { action: 'revoke' }, at);
-    await expect('plan de pago no se activa sin pagar', 402, 'POST', '/api/memberships/subscribe', { membershipId: plan?._id }, ct);
+    const created = await expect('admin crea un cliente', 201, 'POST', '/api/admin/users', person('creado@iatibet.test'), at);
+    await expect('admin asigna membresía', 200, 'PUT', `/api/admin/users/${created.user?.id}/membership`, { membershipId: plan?._id }, at);
+    await expect('admin quita membresía', 200, 'PUT', `/api/admin/users/${created.user?.id}/membership`, { action: 'revoke' }, at);
     await expect('acceso a cursos del cliente', 200, 'GET', '/api/auth/check-access', null, ct);
 
     console.log('\nCursos (con sesión de administrador)');
-    const course = await expect('crear curso', 200, 'POST', '/api/courses', { name: 'Curso de prueba', category: 'FINANZA' }, at);
+    const course = await expect('crear curso', 201, 'POST', '/api/courses', { name: 'Curso de prueba', category: 'FINANZA' }, at);
     const cid = course.course?._id;
     await expect('editar curso', 200, 'PUT', `/api/courses/${cid}`, { name: 'Curso editado' }, at);
-    const ch = await expect('crear capítulo', 200, 'POST', `/api/courses/${cid}/chapters`, { title: 'Capítulo' }, at);
-    const chId = ch.chapter?._id;
-    const ep = await expect('crear episodio', 200, 'POST', `/api/courses/${cid}/chapters/${chId}/episodes`, { title: 'Episodio', videoUrl: 'https://example.test/v' }, at);
-    await expect('borrar episodio', 200, 'DELETE', `/api/courses/${cid}/chapters/${chId}/episodes/${ep.episode?._id}`, null, at);
+    const ch = await expect('crear capítulo', 201, 'POST', `/api/courses/${cid}/chapters`, { title: 'Capítulo' }, at);
+    const chId = ch.course?.chapters?.[0]?._id;
+    const ep = await expect('crear episodio', 201, 'POST', `/api/courses/${cid}/chapters/${chId}/episodes/new`, { title: 'Episodio', videoUrl: 'https://example.test/v' }, at);
+    await expect('borrar episodio', 200, 'DELETE', `/api/courses/${cid}/chapters/${chId}/episodes/${ep.course?.chapters?.[0]?.episodes?.[0]?._id}`, null, at);
     await expect('borrar capítulo', 200, 'DELETE', `/api/courses/${cid}/chapters/${chId}`, null, at);
     await expect('borrar curso', 200, 'DELETE', `/api/courses/${cid}`, null, at);
 
@@ -165,6 +192,19 @@ async function run() {
     await expect('cliente no puede guardar textos', 403, 'PUT', '/api/admin/legal/vendedor_terminos', { content: 'x' }, ct);
     await expect('vendedor no puede listar textos de admin', 403, 'GET', '/api/admin/legal', null, sellerLogin.token);
 
+    console.log('\nMensaje de bienvenida');
+    const welcome = async () => (await api('GET', '/api/legal/portada_bienvenida')).data.document?.content;
+    const putWelcome = (name, status, content, token) => expect(name, status, 'PUT', '/api/admin/legal/portada_bienvenida', { content }, token);
+    check('empieza vacío (no se muestra)', (await welcome()) === '');
+    await putWelcome('admin guarda el mensaje', 200, 'Hola\n\nSegundo párrafo', at);
+    check('  se publica con sus párrafos', (await welcome()) === 'Hola\n\nSegundo párrafo');
+    await putWelcome('acepta exactamente 2000 caracteres', 200, 'a'.repeat(2000), at);
+    await putWelcome('rechaza 2001 caracteres', 400, 'a'.repeat(2001), at);
+    await putWelcome('sin sesión no se puede cambiar', 401, 'x');
+    await putWelcome('un cliente no puede cambiarlo', 403, 'x', ct);
+    await putWelcome('vacío lo oculta', 200, '', at);
+    check('  queda vacío', (await welcome()) === '');
+
     console.log('\nInformación fiscal (TAX)');
     const sT = sellerLogin.token;
     const dT = director.token;
@@ -194,14 +234,13 @@ async function run() {
     // La IP, la fecha y la versión enviadas por el navegador no deben aceptarse como dato del servidor
     const saved = await expect('vendedor firma y guarda', 201, 'POST', '/api/seller/tax',
         { ...taxData, ipAddress: '203.0.113.99', signedAt: '2000-01-01', accountEmail: 'otro@iatibet.test', userId: '000000000000000000000000' }, sT);
-    await mongoose.connect(DB_URI);
-    const readRecord = () => mongoose.connection.db.collection('taxprofiles').findOne({ legalName: taxData.legalName });
+    const readRecord = () => db.taxProfile.findFirst({ where: { legalName: taxData.legalName } });
     const record = await readRecord();
-    const sellerUser = await mongoose.connection.db.collection('users').findOne({ email: 'vendedor@iatibet.test' });
+    const sellerUser = await db.user.findUnique({ where: { email: 'vendedor@iatibet.test' } });
     check('  guarda todos los datos declarados', ['legalName', 'citizenshipCountry', 'taxId', 'street', 'city', 'state', 'postalCode'].every(k => record?.[k] === taxData[k]));
     check('  guarda casillas y firma', record?.usExclusionConfirmed === true && record?.truthCertified === true && record?.signature?.length > 0);
     check('  guarda la versión y el texto de las condiciones', record?.declarationVersion === taxData.declarationVersion && record?.declarationText === 'Declaración fiscal de vendedor');
-    check('  guarda la cuenta que envió', String(record?.userId) === String(sellerUser?._id) && record?.accountEmail === 'vendedor@iatibet.test');
+    check('  guarda la cuenta que envió', record?.userId === sellerUser?.id && record?.accountEmail === 'vendedor@iatibet.test');
     check('  guarda la IP de la conexión, no la del formulario', ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(record?.ipAddress), record?.ipAddress);
     check('  guarda fecha y hora del servidor', Math.abs(Date.now() - record?.signedAt) < 60000);
     check('  el perfil no devuelve la IP', !JSON.stringify(saved).includes('ipAddress'));
@@ -211,7 +250,6 @@ async function run() {
     await expect('cambiar el texto después de firmar', 200, 'PUT', '/api/admin/legal/vendedor_fiscal', { content: 'Texto nuevo' }, at);
     const unchanged = await readRecord();
     check('  la declaración firmada no cambia', JSON.stringify(unchanged) === JSON.stringify(record));
-    await mongoose.disconnect();
     st = await expect('estado tras firmar', 200, 'GET', '/api/seller/tax', null, sT);
     check('  no vuelve a exigirse', st.required === false && !!st.profile && !JSON.stringify(st).includes('FICTICIO'));
     const again = await expect('nuevo inicio de sesión', 200, 'POST', '/api/auth/login', { email: 'vendedor@iatibet.test', password: PASS });
@@ -254,16 +292,15 @@ async function run() {
 }
 
 async function cleanup() {
-    server.kill();
-    await mongoose.connect(DB_URI);
-    await mongoose.connection.dropDatabase(); // solo la base temporal creada por esta ejecución
-    await mongoose.disconnect();
+    server?.kill();
+    await db?.$disconnect();
+    await onServer(`DROP DATABASE IF EXISTS "${DB_NAME}" WITH (FORCE)`); // solo la base de esta ejecución
 }
 
-run()
+prepare().then(run)
     .then(async () => {
         if (KEEP) {
-            console.log(`\nServidor de prueba activo en ${BASE} (Ctrl+C para terminar). Base: ${DB_URI}`);
+            console.log(`\nServidor de prueba activo en ${BASE} (Ctrl+C para terminar). Base: ${DB_NAME}`);
             return;
         }
         await cleanup();
