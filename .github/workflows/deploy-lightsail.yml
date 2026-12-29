@@ -1,0 +1,118 @@
+name: Deploy to AWS Lightsail (series.iatibet.com)
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-lightsail-prod
+  cancel-in-progress: false
+
+jobs:
+  validate_and_deploy:
+    name: Validate & Deploy to Lightsail
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate JS and inline HTML syntax
+        run: |
+          node --check server.js
+          for f in lib/*.js public/*.js; do
+            [ -f "$f" ] && node --check "$f"
+          done
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const dir = "public";
+            for (const file of fs.readdirSync(dir).filter(f => f.endsWith(".html"))) {
+              const html = fs.readFileSync(path.join(dir, file), "utf8");
+              const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
+              scripts.forEach((m, i) => {
+                try {
+                  new Function(m[1]);
+                } catch (err) {
+                  console.error(`Syntax error in ${dir}/${file} inline script #${i}: ${err.message}`);
+                  process.exit(1);
+                }
+              });
+            }
+            console.log("All JS and inline HTML scripts are valid.");
+          '
+
+      - name: Configure SSH deploy key
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.LIGHTSAIL_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "${{ secrets.LIGHTSAIL_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Sync files to Lightsail via rsync
+        run: |
+          SSH_OPTS="ssh -i $HOME/.ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          DEST="${{ secrets.LIGHTSAIL_USER }}@${{ secrets.LIGHTSAIL_HOST }}:/var/www/iatibet"
+
+          rsync -az -e "$SSH_OPTS" \
+            server.js package.json package-lock.json \
+            "$DEST/"
+
+          for dir in lib public prisma scripts; do
+            if [ -d "$dir" ]; then
+              rsync -az --delete \
+                --exclude='.DS_Store' \
+                --exclude='._*' \
+                -e "$SSH_OPTS" \
+                "$dir/" "$DEST/$dir/"
+            fi
+          done
+
+      - name: Install deps, run Prisma migrations (if changed), restart PM2 & reload Nginx
+        run: |
+          ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "${{ secrets.LIGHTSAIL_USER }}@${{ secrets.LIGHTSAIL_HOST }}" '
+              set -e
+              cd /var/www/iatibet
+
+              LOCK_HASH=$(sha256sum package-lock.json | awk "{print \$1}")
+              PREV_LOCK_HASH=$(cat .deploy-lock.sha256 2>/dev/null || echo "")
+              if [ "$LOCK_HASH" != "$PREV_LOCK_HASH" ]; then
+                echo "package-lock.json changed -> running npm ci --omit=dev"
+                npm ci --omit=dev
+                echo "$LOCK_HASH" > .deploy-lock.sha256
+              else
+                echo "package-lock.json unchanged -> skipping npm ci"
+              fi
+
+              PRISMA_HASH=$(find prisma -type f | sort | xargs sha256sum | sha256sum | awk "{print \$1}")
+              PREV_PRISMA_HASH=$(cat .deploy-prisma.sha256 2>/dev/null || echo "")
+              if [ "$PRISMA_HASH" != "$PREV_PRISMA_HASH" ]; then
+                echo "prisma/ changed -> running prisma generate & migrate deploy"
+                npx prisma generate
+                npx prisma migrate deploy
+                echo "$PRISMA_HASH" > .deploy-prisma.sha256
+              else
+                echo "prisma/ unchanged -> skipping migrate"
+              fi
+
+              pm2 restart iatibet-api --update-env
+              sudo rm -rf /var/cache/nginx/iatibet_catalog/*
+              sudo systemctl reload nginx
+            '
+
+      - name: Verify production health
+        run: |
+          sleep 3
+          BODY=$(curl -fsS --retry 5 --retry-delay 2 https://series.iatibet.com/api/health)
+          echo "Health response: $BODY"
+          echo "$BODY" | grep -q '"status":"ok"'
+          echo "$BODY" | grep -q '"database":"postgresql"'
