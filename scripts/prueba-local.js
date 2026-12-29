@@ -9,7 +9,7 @@ const { spawn, execFileSync } = require('child_process');
 const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 
-const PORT = 3100;
+const PORT = Number(process.env.PRUEBA_PORT) || 3100;
 const BASE = `http://127.0.0.1:${PORT}`;
 const SERVER_URL = new URL(process.env.PRUEBA_DATABASE_URL || 'postgresql://postgres@127.0.0.1:5432/postgres');
 // Protección: estas pruebas crean y borran datos, así que solo se permiten en este equipo
@@ -323,6 +323,20 @@ async function run() {
     check('el balance queda descontado', paid.balance === 30, paid.balance);
     const detail = await expect('detalle del vendedor', 200, 'GET', `/api/admin/vendedores/${sellerRow._id}/detail`, null, at);
     check('el pago queda en el historial', detail.movements?.[0]?.type === 'withdrawal' && detail.movements[0].amount === 20);
+
+    console.log('\nDatos de cobro');
+    const sellerTok = (await api('POST', '/api/auth/login', { email: 'clave@iatibet.test', password: NEW_PASS })).data.token;
+    const empty = await expect('sin datos de cobro al inicio', 200, 'GET', '/api/seller/payout', null, sellerTok);
+    check('  no hay datos', empty.payout === null);
+    await expect('datos incompletos rechazados', 400, 'PUT', '/api/seller/payout', { name: 'Ana', country: 'Perú' }, sellerTok);
+    await expect('correo no válido rechazado', 400, 'PUT', '/api/seller/payout', { name: 'Ana', country: 'Perú', email: 'ana' }, sellerTok);
+    await expect('un cliente no guarda datos de cobro', 403, 'PUT', '/api/seller/payout', { name: 'Ana', country: 'Perú', email: 'a@iatibet.test' }, ct);
+    await expect('guardar datos de cobro', 200, 'PUT', '/api/seller/payout', { name: 'Ana <b>', country: 'Perú', email: ' COBRO@iatibet.test ' }, sellerTok);
+    await expect('cambiarlos después', 200, 'PUT', '/api/seller/payout', { name: 'Ana Prueba', country: 'Chile', email: 'cobro2@iatibet.test' }, sellerTok);
+    const withPayout = await expect('el administrador los ve', 200, 'GET', `/api/admin/vendedores/${sellerRow._id}/detail`, null, at);
+    check('  muestra los datos vigentes', withPayout.payout?.email === 'cobro2@iatibet.test' && withPayout.payout.country === 'Chile' && Boolean(withPayout.payout.updatedAt));
+    const list = await api('GET', '/api/admin/users', null, at);
+    check('la lista general no expone datos de cobro', !JSON.stringify(list.data).includes('cobro2@'));
 
     console.log('\nPermisos: estas acciones deben rechazarse');
     await expect('admin sin sesión', 401, 'GET', '/api/admin/users');

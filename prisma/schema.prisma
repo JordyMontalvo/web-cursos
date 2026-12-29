@@ -71,6 +71,12 @@ model User {
   sourceOfTx        Transaction[]      @relation("TransactionSourceUser")
   couponRedemptions CouponRedemption[]
 
+  // Datos de cobro de vendedores y directores: a quién dar de alta en Stripe (sin datos bancarios)
+  payoutName        String             @default("") @map("payout_name")
+  payoutCountry     String             @default("") @map("payout_country")
+  payoutEmail       String             @default("") @map("payout_email")
+  payoutUpdatedAt   DateTime?          @map("payout_updated_at") @db.Timestamptz(6)
+
   @@index([referredById])
   @@index([teamDirectorId])
   @@index([role])

@@ -1045,11 +1045,42 @@
             <div class="profile-tabs" role="tablist" aria-label="Secciones de Mi perfil">
                 <button type="button" class="profile-tab active" role="tab" aria-selected="true" aria-controls="profilePanelDatos" data-profile-tab="datos" onclick="switchProfileTab('datos')">Datos personales</button>
                 <button type="button" class="profile-tab" role="tab" aria-selected="false" aria-controls="profilePanelTax" data-profile-tab="tax" onclick="switchProfileTab('tax')">Información fiscal (TAX)</button>
+                <button type="button" class="profile-tab" role="tab" aria-selected="false" aria-controls="profilePanelCobro" data-profile-tab="cobro" onclick="switchProfileTab('cobro')">Datos de cobro</button>
             </div>
 
             <!-- Información fiscal (TAX): la completa tax.js -->
             <div id="profilePanelTax" role="tabpanel" hidden>
                 <div id="taxProfileCard"></div>
+            </div>
+
+            <!-- Datos de cobro: a quién dar de alta en Stripe para pagar las comisiones -->
+            <div id="profilePanelCobro" role="tabpanel" hidden>
+                <h3 style="margin:0 0 0.5rem 0; font-size:1.15rem; font-weight:700;">Datos de cobro</h3>
+                <p style="font-size:0.875rem; color:rgba(255,255,255,0.75); margin:0 0 1.25rem 0;">
+                    Tus comisiones se pagan por Stripe. Con estos datos la empresa te da de alta, y los datos bancarios
+                    los escribirás solo en la página segura de Stripe. <strong>No escribas aquí números de cuenta ni de tarjeta.</strong>
+                </p>
+                <form id="payoutForm" onsubmit="saveSellerPayout(event)">
+                    <div class="profile-form-grid">
+                        <div class="form-group">
+                            <label for="payoutName">Nombre completo de quien cobra</label>
+                            <input type="text" id="payoutName" maxlength="120" required autocomplete="name">
+                        </div>
+                        <div class="form-group">
+                            <label for="payoutCountry">País de la cuenta bancaria</label>
+                            <input type="text" id="payoutCountry" maxlength="60" required autocomplete="country-name">
+                        </div>
+                        <div class="form-group">
+                            <label for="payoutEmail">Correo para Stripe</label>
+                            <input type="email" id="payoutEmail" maxlength="160" required autocomplete="email">
+                        </div>
+                    </div>
+                    <p id="payoutUpdated" style="margin:1rem 0 0; font-size:0.8rem; color:rgba(255,255,255,0.6);"></p>
+                    <div id="payoutMsg" role="status" style="display:none; margin-top:1rem; padding:0.75rem 1rem; border-radius:8px; font-size:0.875rem;"></div>
+                    <div style="margin-top:1.25rem;">
+                        <button type="submit" id="btnSavePayout" class="btn-purple-copy">Guardar datos de cobro</button>
+                    </div>
+                </form>
             </div>
 
             <div id="profilePanelDatos" role="tabpanel">
@@ -1291,6 +1322,7 @@
             loadMonthlySummary();
             loadTransactions();
             loadProfile();
+            loadSellerPayout();
         });
 
         // Pestañas dentro de "Mi perfil"
@@ -1302,6 +1334,7 @@
             });
             document.getElementById('profilePanelDatos').hidden = key !== 'datos';
             document.getElementById('profilePanelTax').hidden = key !== 'tax';
+            document.getElementById('profilePanelCobro').hidden = key !== 'cobro';
         }
 
         // Tab Navigation
@@ -1765,6 +1798,64 @@
             } finally {
                 btn.disabled = false;
                 btn.textContent = 'Actualizar contraseña';
+            }
+        }
+
+        function authHeaders(extra = {}) {
+            return { ...extra, Authorization: `Bearer ${localStorage.getItem('authToken')}` };
+        }
+
+        // ── Datos de cobro ───────────────────────────────────────────
+        function fillSellerPayout(payout) {
+            document.getElementById('payoutName').value = payout?.name || '';
+            document.getElementById('payoutCountry').value = payout?.country || '';
+            document.getElementById('payoutEmail').value = payout?.email || '';
+            document.getElementById('payoutUpdated').textContent = payout?.updatedAt
+                ? `Última actualización: ${new Date(payout.updatedAt).toLocaleDateString('es-PE')}`
+                : 'Todavía no registraste tus datos de cobro.';
+        }
+
+        function showPayoutMsg(text, isError) {
+            const el = document.getElementById('payoutMsg');
+            el.textContent = text;
+            el.style.display = 'block';
+            el.style.background = isError ? 'rgba(239,68,68,0.15)' : 'rgba(52,211,153,0.15)';
+            el.style.color = isError ? '#FCA5A5' : '#6EE7B7';
+        }
+
+        async function loadSellerPayout() {
+            try {
+                const res = await fetch(apiUrl('/api/seller/payout'), { headers: authHeaders() });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.message);
+                fillSellerPayout(data.payout);
+            } catch (err) {
+                showPayoutMsg('No se pudieron cargar tus datos de cobro. Recarga la página.', true);
+            }
+        }
+
+        async function saveSellerPayout(event) {
+            event.preventDefault();
+            const btn = document.getElementById('btnSavePayout');
+            btn.disabled = true;
+            try {
+                const res = await fetch(apiUrl('/api/seller/payout'), {
+                    method: 'PUT',
+                    headers: authHeaders({ 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({
+                        name: document.getElementById('payoutName').value,
+                        country: document.getElementById('payoutCountry').value,
+                        email: document.getElementById('payoutEmail').value
+                    })
+                });
+                const data = await res.json();
+                if (!data.success) throw new Error(data.message);
+                fillSellerPayout(data.payout);
+                showPayoutMsg('Datos de cobro guardados.', false);
+            } catch (err) {
+                showPayoutMsg(err.message || 'No se pudieron guardar los datos.', true);
+            } finally {
+                btn.disabled = false;
             }
         }
 

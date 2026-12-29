@@ -1848,6 +1848,12 @@ async function openSellerDetail(id) {
         const res = await fetch(apiUrl(`/api/admin/vendedores/${id}/detail`), { headers: authHeaders() });
         const data = await res.json();
         if (!data.success) throw new Error(data.message);
+        const payout = data.payout;
+        const payoutRows = payout ? [
+            ['Nombre', payout.name], ['País', payout.country], ['Correo para Stripe', payout.email],
+            ['Actualizado el', new Date(payout.updatedAt).toLocaleDateString('es-PE')]
+        ].map(([k, v]) => `<p style="margin:.3rem 0;overflow-wrap:anywhere;"><strong>${k}:</strong> ${escapeAdmin(v)}</p>`).join('')
+            : '<p style="color:#FBBF24;">Todavía no registró sus datos de cobro.</p>';
         const tax = data.tax;
         const rows = tax ? [
             ['Nombre legal', tax.legalName], ['País de ciudadanía', tax.citizenshipCountry], ['Identificación fiscal', tax.taxId],
@@ -1863,7 +1869,8 @@ async function openSellerDetail(id) {
         }).join('');
         const input = 'width:100%;padding:.6rem .8rem;margin-bottom:.6rem;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.06);color:#fff;font-family:inherit;';
         body.innerHTML = `
-            <h3 style="margin:.5rem 0;">Datos fiscales</h3>${rows}
+            <h3 style="margin:.5rem 0;">Datos de cobro (Stripe)</h3>${payoutRows}
+            <h3 style="margin:1.25rem 0 .5rem;">Datos fiscales</h3>${rows}
             <h3 style="margin:1.25rem 0 .5rem;">Registrar pago de comisiones</h3>
             <p style="margin-bottom:.75rem;">Balance disponible: <strong style="color:#4FFFB0;">$ ${data.balance.toFixed(2)}</strong></p>
             <form onsubmit="registerPayout(event,'${id}')">

@@ -2001,6 +2001,43 @@ app.put('/api/seller/password', authMiddleware, sellerMiddleware, async (req, re
     }
 });
 
+// Datos de cobro: nunca se piden datos bancarios, esos se escriben en la página de Stripe
+function serializePayout(user) {
+    if (!user.payoutEmail) return null;
+    return { name: user.payoutName, country: user.payoutCountry, email: user.payoutEmail, updatedAt: user.payoutUpdatedAt };
+}
+
+app.get('/api/seller/payout', authMiddleware, sellerMiddleware, async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!user) return res.status(404).json({ success: false, message: 'Vendedor no encontrado.' });
+        res.json({ success: true, payout: serializePayout(user) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al obtener los datos de cobro.' });
+    }
+});
+
+app.put('/api/seller/payout', authMiddleware, sellerMiddleware, async (req, res) => {
+    try {
+        const text = (value) => String(safeText(typeof value === 'string' ? value : '')).trim();
+        const name = text(req.body?.name);
+        const country = text(req.body?.country);
+        const email = text(req.body?.email).toLowerCase();
+        if (!name || !country || !email) return res.status(400).json({ success: false, message: 'Completa nombre, país y correo.' });
+        if (name.length > 120 || country.length > 60) return res.status(400).json({ success: false, message: 'El nombre o el país son demasiado largos.' });
+        if (email.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return res.status(400).json({ success: false, message: 'Escribe un correo válido.' });
+        }
+        const user = await prisma.user.update({
+            where: { id: req.user.id },
+            data: { payoutName: name, payoutCountry: country, payoutEmail: email, payoutUpdatedAt: new Date() }
+        });
+        res.json({ success: true, payout: serializePayout(user) });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error al guardar los datos de cobro.' });
+    }
+});
+
 app.get('/api/seller/referrals', authMiddleware, sellerMiddleware, async (req, res) => {
     try {
         res.json({ success: true, referrals: await getOwnClients(req.user.id) });
@@ -2089,6 +2126,7 @@ app.get('/api/admin/vendedores/:id/detail', authMiddleware, adminMiddleware, asy
         res.json({
             success: true,
             balance: Number(user.sellerBalance || 0),
+            payout: serializePayout(user),
             tax: t ? {
                 legalName: t.legalName, citizenshipCountry: t.citizenshipCountry, taxId: t.taxId,
                 street: t.street, city: t.city, state: t.state, postalCode: t.postalCode,
