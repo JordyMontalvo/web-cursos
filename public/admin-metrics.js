@@ -64,8 +64,14 @@ async function sendMetrics(path, method, body, ok) {
     } catch (err) {
         showToast(err.message || 'No se pudo guardar', 'error');
     }
-    loadMetrics();
+    if (document.getElementById('section-metrics').style.display !== 'none') loadMetrics();
 }
+
+// En tiempo real: se refresca mientras la pestaña está a la vista y no se está eligiendo nada
+setInterval(() => {
+    const section = document.getElementById('section-metrics');
+    if (section && section.style.display !== 'none' && !document.hidden && !section.contains(document.activeElement)) loadMetrics();
+}, 30000);
 
 function setMentor(id, mentorId) {
     sendMetrics(`/api/admin/directores/${id}/mentor`, 'PUT', { mentorId }, 'Director actualizado');

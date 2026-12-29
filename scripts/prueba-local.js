@@ -361,6 +361,23 @@ async function run() {
     await expect('no se acredita dos veces', 400, 'POST', '/api/admin/metrics/bonus', { directorId: junior.id, ...q }, at);
     check('el balance del mentor sube', Number((await db.user.findUnique({ where: { id: mentor.id } })).sellerBalance) === 4);
 
+    console.log('\nComisión de equipo del director');
+    process.env.DATABASE_URL = DB_URL;
+    const { processStripeEvent } = require('../lib/stripe');
+    const boss = await mkDirector('jefe0001@iatibet.test');
+    const worker = await db.user.create({ data: { name: 'Vende', email: 'equipo-comision@iatibet.test', role: 'vendedor', sellerCode: 'EQCOM001', sellerCommission: 10, referredById: boss.id } });
+    const teamPlan = await db.membership.findFirst();
+    await db.user.create({ data: { name: 'Cliente', email: 'renueva@iatibet.test', referredById: worker.id, stripeCustomerId: 'cus_equipo', activeMembershipId: teamPlan.id } });
+    await processStripeEvent({ id: 'evt_equipo', type: 'invoice.paid', data: { object: { id: 'in_equipo', customer: 'cus_equipo', amount_paid: 10000, currency: 'usd', billing_reason: 'subscription_cycle' } } });
+    const bossAfter = await db.user.findUnique({ where: { id: boss.id } });
+    check('el director recibe el 5 % de su equipo', Number(bossAfter.sellerBalance) === 5, bossAfter.sellerBalance);
+    const workerAfter = await db.user.findUnique({ where: { id: worker.id } });
+    check('el vendedor conserva su comisión', Number(workerAfter.sellerBalance) > 0, workerAfter.sellerBalance);
+    const { getPanelMetrics } = require('../lib/salesMetrics');
+    const panel = await getPanelMetrics(bossAfter);
+    check('se ve como comisión de equipo, no directa', panel.teamCommissions === 5 && panel.directCommissions === 0, panel);
+    await require('../lib/prisma').prisma.$disconnect();
+
     console.log('\nPermisos: estas acciones deben rechazarse');
     await expect('admin sin sesión', 401, 'GET', '/api/admin/users');
     await expect('cliente en panel admin', 403, 'GET', '/api/admin/users', null, ct);

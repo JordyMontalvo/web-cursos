@@ -1464,8 +1464,9 @@ function switchUserSubTab(type) {
     }
 }
 
+// Código oficial de la empresa en sus tres enlaces
 function getCompanyCode() {
-    return (window.currentUser && window.currentUser.sellerCode) || 'TBEMP01';
+    return 'IBEMP01';
 }
 
 function getCompanyDirectSaleUrl() {
@@ -1954,7 +1955,10 @@ function renderDirectoresTable(directors) {
                 ? `<code style="background:rgba(79,70,229,.2);padding:.25rem .6rem;border-radius:6px;font-size:.8rem;font-weight:700;color:#a5b4fc;border:1px solid rgba(79,70,229,.3);letter-spacing:.05em;">${d.sellerCode}</code>`
                 : '<span style="color:rgba(255,75,85,.7);font-size:.8rem;">⚠ Sin código</span>'}
             </td>
-            <td>${belongsToHtml}</td>
+            <td><select aria-label="Invitado por" onchange="setMentor('${d._id}', this.value)" style="padding:.4rem;border-radius:8px;background:#15152b;color:#fff;border:1px solid rgba(255,255,255,.2);max-width:190px;">
+                <option value="">🏢 Empresa</option>
+                ${(usersData || []).filter(o => o.role === 'director' && o._id !== d._id).map(o => `<option value="${o._id}" ${d.referredBy?._id === o._id ? 'selected' : ''}>${escapeAdmin(`${o.name} ${o.lastName || ''}`.trim())}</option>`).join('')}
+            </select></td>
             <td style="font-size:.85rem;color:#fff;">${d.phone || '-'}</td>
             <td style="font-size:.85rem;color:#fff;">${d.country || '-'}</td>
             <td style="font-size:.8rem;color:rgba(255,255,255,.7);">${regDate}</td>
@@ -1976,7 +1980,7 @@ function filterDirectorsTable(origin, query) {
     const q = (query !== undefined ? query : (document.getElementById('directorsSearchInput')?.value || '')).toLowerCase().trim();
     const orig = origin || document.getElementById('directorsFilterOrigin')?.value || 'all';
 
-    let directors = usersData.filter(u => u.role === 'director');
+    let directors = usersData.filter(u => u.role === 'director').map(withOwner);
 
     if (orig === 'empresa') {
         directors = directors.filter(d => !d.referredBy || (typeof d.referredBy === 'object' && (!d.referredBy.role || d.referredBy.role === 'admin')));
