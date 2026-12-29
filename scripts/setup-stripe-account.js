@@ -21,6 +21,7 @@ const PRODUCT_NAME = 'IATIBET ZUREON - Membresía';
 const PORTAL_NAME = 'IATIBET ZUREON Portal de Suscripciones';
 const WEBHOOK_EVENTS = [
     'checkout.session.completed',
+    'checkout.session.expired',
     'invoice.paid',
     'invoice.payment_failed',
     'customer.subscription.updated',
@@ -119,12 +120,30 @@ async function main() {
         console.log(`Precio ANUAL creado: ${priceAnual.id}`);
     }
 
+    let priceTrianual = prices.data.find((p) =>
+        p.currency === 'usd' && p.unit_amount === 18000 && p.recurring && p.recurring.interval === 'year' && p.recurring.interval_count === 3
+    );
+    if (priceTrianual) {
+        console.log(`Precio TRIANUAL existente: ${priceTrianual.id}`);
+    } else {
+        priceTrianual = await stripe.prices.create({
+            product: product.id,
+            unit_amount: 18000,
+            currency: 'usd',
+            recurring: { interval: 'year', interval_count: 3 },
+            nickname: 'Plan TRIANUAL',
+            metadata: { planType: 'trianual' }
+        });
+        console.log(`Precio TRIANUAL creado: ${priceTrianual.id}`);
+    }
+
     // 4. Buscar o crear Webhook Endpoint
     const webhooks = await stripe.webhookEndpoints.list({ limit: 100 });
     let webhook = webhooks.data.find((w) => w.url === webhookUrl);
     const envUpdates = {
         STRIPE_PRICE_MENSUAL: priceMensual.id,
-        STRIPE_PRICE_ANUAL: priceAnual.id
+        STRIPE_PRICE_ANUAL: priceAnual.id,
+        STRIPE_PRICE_TRIANUAL: priceTrianual.id
     };
     if (webhook) {
         webhook = await stripe.webhookEndpoints.update(webhook.id, {
@@ -148,8 +167,19 @@ async function main() {
     // 5. Buscar o crear Billing Portal Configuration
     const portals = await stripe.billingPortal.configurations.list({ active: true, limit: 20 });
     let portal = portals.data.find((p) => p.name === PORTAL_NAME);
+    const portalProductPrices = [priceMensual.id, priceAnual.id, priceTrianual.id];
     if (portal) {
-        console.log(`Billing Portal existente: ${portal.id}`);
+        portal = await stripe.billingPortal.configurations.update(portal.id, {
+            features: {
+                subscription_update: {
+                    enabled: true,
+                    default_allowed_updates: ['price'],
+                    proration_behavior: 'create_prorations',
+                    products: [{ product: product.id, prices: portalProductPrices }]
+                }
+            }
+        });
+        console.log(`Billing Portal actualizado: ${portal.id}`);
     } else {
         portal = await stripe.billingPortal.configurations.create({
             name: PORTAL_NAME,
@@ -167,7 +197,7 @@ async function main() {
                     enabled: true,
                     default_allowed_updates: ['price'],
                     proration_behavior: 'create_prorations',
-                    products: [{ product: product.id, prices: [priceMensual.id, priceAnual.id] }]
+                    products: [{ product: product.id, prices: portalProductPrices }]
                 }
             }
         });
@@ -191,7 +221,17 @@ async function main() {
                 where: { planType: 'anual' },
                 data: { stripePriceId: priceAnual.id, isActive: true }
             });
-            console.log(`PostgreSQL sincronizado: mensual=${m1.count}, anual=${m2.count}`);
+            const m3 = await prisma.membership.updateMany({
+                where: { planType: 'trianual' },
+                data: {
+                    stripePriceId: priceTrianual.id,
+                    isActive: true,
+                    price: 180,
+                    currency: 'USD',
+                    durationDays: 1095
+                }
+            });
+            console.log(`PostgreSQL sincronizado: mensual=${m1.count}, anual=${m2.count}, trianual=${m3.count}`);
         } finally {
             await prisma.$disconnect();
         }

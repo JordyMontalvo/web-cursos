@@ -475,8 +475,10 @@
     <div id="toastContainer" style="position:fixed; bottom:2rem; right:2rem; z-index:9999; display:flex; flex-direction:column; gap:10px;"></div>
 
     <script src="/config.js"></script>
+    <script src="/session-guard.js"></script>
     <script src="/script.js"></script>
     <script>
+        if (window.SessionGuard) window.SessionGuard.purgeInvalidSession();
         const token = localStorage.getItem('authToken');
         if (!token) window.location.href = '/login?redirect=/perfil';
 
@@ -503,6 +505,7 @@
             await configReady;
             try {
                 const res = await fetch(apiUrl('/api/auth/me'), { headers: { 'Authorization': `Bearer ${token}` } });
+                if (res.status === 401) { logout(); return; }
                 const data = await res.json();
                 if (data.success) {
                     currentUser = data.user;
@@ -512,7 +515,7 @@
                     updateLocalUser(data.user);
                     if(window.updateHeader) updateHeader();
                 } else {
-                    if (data.message === 'Token inválido') logout();
+                    showToast(data.message || 'Error al cargar perfil', 'error');
                 }
             } catch (e) { 
                 console.error(e);

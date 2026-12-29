@@ -1556,6 +1556,10 @@ function fallbackCopySellerLink(text) {
 async function loadUsers() {
     try {
         const res = await fetch(apiUrl('/api/admin/users'), { headers: authHeaders() });
+        if (res.status === 401) {
+            adminLogout();
+            return;
+        }
         const data = await res.json();
         if (data.success) {
             usersData = data.users;
@@ -2590,6 +2594,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     await configReady;
 
     // Verificar autenticación de admin
+    if (window.SessionGuard) window.SessionGuard.purgeInvalidSession();
     const token = adminToken();
     if (!token) {
         window.location.href = '/admin-login';
@@ -2902,6 +2907,10 @@ async function fetchAllTransactions() {
         const res = await fetch(apiUrl('/api/admin-users/transactions'), {
             headers: { 'Authorization': `Bearer ${token}` }
         });
+        if (res.status === 401) {
+            adminLogout();
+            return;
+        }
         const data = await res.json();
         if (data.success) {
             renderCommissions(data.transactions);
@@ -2917,6 +2926,10 @@ async function fetchWithdrawalRequests() {
         const res = await fetch(apiUrl('/api/admin-users/withdrawals'), {
             headers: { 'Authorization': `Bearer ${token}` }
         });
+        if (res.status === 401) {
+            adminLogout();
+            return;
+        }
         const data = await res.json();
         if (data.success) {
             renderWithdrawalsAdmin(data.withdrawals);

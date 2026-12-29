@@ -689,6 +689,7 @@
     </button>
 
     <script src="/config.js"></script>
+    <script src="/session-guard.js"></script>
     <script src="/script.js"></script>
     <script>
         let course = null;
@@ -696,6 +697,7 @@
         let currentEpisodeIndex = 0;
         let courseId = null;
 
+        if (window.SessionGuard) window.SessionGuard.purgeInvalidSession();
         const token = localStorage.getItem('authToken');
         if (!token) window.location.href = '/login?redirect=' + encodeURIComponent(window.location.pathname);
 
@@ -779,6 +781,12 @@
             try {
                 // Check Access
                 const accRes = await fetch(apiUrl('/api/auth/check-access'), { headers: { 'Authorization': `Bearer ${token}` } });
+                if (accRes.status === 401) {
+                    localStorage.removeItem('authToken');
+                    localStorage.removeItem('authUser');
+                    window.location.href = '/login?redirect=' + encodeURIComponent(window.location.pathname);
+                    return;
+                }
                 const acc = await accRes.json();
                 if (!acc.hasAccess) {
                     document.getElementById('lockScreen').classList.add('active');

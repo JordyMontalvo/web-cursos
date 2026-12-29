@@ -1905,6 +1905,7 @@
     <div class="toast-container" id="toastContainer"></div>
 
     <script src="/config.js"></script>
+    <script src="/session-guard.js"></script>
     <script src="/script.js"></script>
     <script>
         let selectedPlanId = null;
@@ -3128,6 +3129,18 @@
                     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${curToken}` },
                     body: JSON.stringify({ membershipId: selectedPlanId, couponCode: appliedCouponCode || '' })
                 });
+                if (res.status === 401) {
+                    localStorage.removeItem('authToken');
+                    localStorage.removeItem('authUser');
+                    renderHeader();
+                    updateCheckoutAuthState();
+                    if (typeof switchCheckoutTab === 'function') switchCheckoutTab('login');
+                    showToast('error', '🔒', 'Sesión expirada', 'Tu sesión expiró. Inicia sesión nuevamente para continuar.');
+                    btn.disabled = false;
+                    btnText.style.display = 'inline';
+                    btnSpin.style.display = 'none';
+                    return;
+                }
                 const data = await res.json();
                 if (!res.ok || !data.success || !data.url) {
                     throw new Error(data.message || 'No se pudo iniciar la sesión de pago con Stripe.');
@@ -3142,15 +3155,16 @@
             }
         }
 
-        // Retorno de Stripe Checkout (?stripe=success&session_id=...)
+        // Retorno de Stripe Checkout (/pago-exitoso?session_id=... o ?stripe=success&session_id=...)
         (async function handleStripeReturn() {
             const qs = new URLSearchParams(window.location.search);
             const state = qs.get('stripe');
+            const isSuccessPath = window.location.pathname === '/pago-exitoso';
             if (state === 'cancel') {
                 setTimeout(() => showToast('info', 'ℹ️', 'Pago cancelado', 'No se realizó ningún cargo.'), 400);
                 return;
             }
-            if (state !== 'success') return;
+            if (!isSuccessPath && state !== 'success') return;
             const sessionId = qs.get('session_id');
             const t = localStorage.getItem('authToken');
             if (!sessionId || !t) return;
@@ -3163,7 +3177,11 @@
                 if (j && j.success && j.user) {
                     localStorage.setItem('authUser', JSON.stringify(j.user));
                     renderHeader();
-                    showToast('success', '🎉', '¡Suscripción confirmada!', 'Tu acceso a los cursos está listo.');
+                    if (typeof checkCurrentPlan === 'function') checkCurrentPlan();
+                    showToast('success', '🎉', '¡Suscripción confirmada!', '¡Suscripción confirmada! Redirigiendo a tus cursos...');
+                    if (isSuccessPath) {
+                        setTimeout(() => { window.location.href = '/'; }, 2200);
+                    }
                 }
             } catch (e) { /* ignore */ }
         })();

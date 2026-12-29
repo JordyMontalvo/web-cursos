@@ -5,6 +5,7 @@ const http = require('http');
 const path = require('path');
 const bcrypt = require('bcryptjs');
 const dotenv = require('dotenv');
+const jwt = require('jsonwebtoken');
 const Stripe = require('stripe');
 
 dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
@@ -28,6 +29,7 @@ const BUNNY_TEST_VID = 'ad57dddc-ed31-4555-a07a-9241dd915cd8';
 let server;
 let baseUrl;
 let testUser;
+let testAdmin;
 let testEpisode;
 let createdEventIds = [];
 let createdOrderIds = [];
@@ -81,6 +83,10 @@ after(async () => {
         await prisma.userSession.deleteMany({ where: { userId: testUser.id } });
         await prisma.user.delete({ where: { id: testUser.id } }).catch(() => {});
     }
+    if (testAdmin) {
+        await prisma.userSession.deleteMany({ where: { userId: testAdmin.id } });
+        await prisma.user.delete({ where: { id: testAdmin.id } }).catch(() => {});
+    }
     if (testEpisode) {
         await prisma.episode.delete({ where: { id: testEpisode.id } }).catch(() => {});
     }
@@ -103,15 +109,17 @@ describe('IATIBET Backend Integration Tests (PostgreSQL + Sessions + Bunny + Str
         assert.equal(data.maxConcurrentSessions, 3);
     });
 
-    test('Migrated memberships link Stripe price IDs for Mensual & Anual', async () => {
+    test('Migrated memberships link Stripe price IDs for Mensual, Anual & Trianual', async () => {
         const res = await fetch(`${baseUrl}/api/memberships`);
         const data = await res.json();
         assert.equal(res.status, 200);
-        assert.equal(data.memberships.length, 2, 'Solo Mensual y Anual deben estar activos');
+        assert.equal(data.memberships.length, 3, 'Mensual, Anual y Trianual deben estar activos');
         const mensual = data.memberships.find((m) => m.planType === 'mensual');
         const anual = data.memberships.find((m) => m.planType === 'anual');
+        const trianual = data.memberships.find((m) => m.planType === 'trianual');
         assert.ok(mensual && mensual.stripePriceId && mensual.price === 10);
         assert.ok(anual && anual.stripePriceId && anual.price === 100);
+        assert.ok(trianual && trianual.stripePriceId && trianual.price === 180);
     });
 
     test('Strict 3 concurrent device session limit blocks 4th and allows revoking 1st', async () => {
@@ -439,5 +447,165 @@ describe('IATIBET Backend Integration Tests (PostgreSQL + Sessions + Bunny + Str
         } finally {
             await prisma.banner.delete({ where: { id: tempBanner.id } }).catch(() => {});
         }
+    });
+
+    test('Legacy MongoDB ObjectId JWT without jti is rejected with 401 SESSION_EXPIRED (never 500)', async () => {
+        const legacyToken = jwt.sign(
+            { id: '6a7261394174148b0af14a2d', role: 'admin' },
+            process.env.JWT_SECRET,
+            { expiresIn: '1h' }
+        );
+
+        for (const endpoint of ['/api/auth/check-access', '/api/auth/me']) {
+            const res = await fetch(`${baseUrl}${endpoint}`, {
+                headers: { Authorization: `Bearer ${legacyToken}` }
+            });
+            const data = await res.json();
+            assert.equal(res.status, 401, `${endpoint} debe responder 401 con JWT legado`);
+            assert.equal(data.code, 'SESSION_EXPIRED');
+        }
+    });
+
+    test('Course progress sync and check-access return hasMembership and progress', async () => {
+        assert.ok(global.__testActiveToken, 'Debe existir un token activo de pruebas previas');
+        const saveRes = await fetch(`${baseUrl}/api/auth/progress`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${global.__testActiveToken}`
+            },
+            body: JSON.stringify({
+                courseId: 'test-course',
+                progressData: { ep_0: true, lastEpisode: 0 }
+            })
+        });
+        const saveData = await saveRes.json();
+        assert.equal(saveRes.status, 200);
+        assert.equal(saveData.success, true);
+        assert.equal(saveData.progress['test-course'].ep_0, true);
+
+        const getRes = await fetch(`${baseUrl}/api/auth/progress`, {
+            headers: { Authorization: `Bearer ${global.__testActiveToken}` }
+        });
+        const getData = await getRes.json();
+        assert.equal(getRes.status, 200);
+        assert.equal(getData.progress['test-course'].ep_0, true);
+
+        const accRes = await fetch(`${baseUrl}/api/auth/check-access`, {
+            headers: { Authorization: `Bearer ${global.__testActiveToken}` }
+        });
+        const accData = await accRes.json();
+        assert.equal(accRes.status, 200);
+        assert.equal(typeof accData.hasMembership, 'boolean');
+        assert.equal(typeof accData.hasAccess, 'boolean');
+        assert.equal(accData.progress['test-course'].ep_0, true);
+    });
+
+    test('Admin user update and commissions endpoints work properly', async () => {
+        const adminEmail = `test_admin_${Date.now()}@example.com`;
+        const adminPass = 'AdminPass_2026!';
+        const adminHash = await bcrypt.hash(adminPass, 10);
+        testAdmin = await prisma.user.create({
+            data: {
+                name: 'Admin E2E',
+                email: adminEmail,
+                passwordHash: adminHash,
+                role: 'admin'
+            }
+        });
+
+        const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: adminEmail, password: adminPass })
+        });
+        const loginData = await loginRes.json();
+        assert.equal(loginRes.status, 200);
+        const adminAuth = { Authorization: `Bearer ${loginData.token}`, 'Content-Type': 'application/json' };
+
+        const updRes = await fetch(`${baseUrl}/api/admin/users/${testUser.id}`, {
+            method: 'PUT',
+            headers: adminAuth,
+            body: JSON.stringify({ name: 'Usuario E2E Actualizado', country: 'Perú' })
+        });
+        const updData = await updRes.json();
+        assert.equal(updRes.status, 200);
+        assert.equal(updData.success, true);
+        assert.equal(updData.user.name, 'Usuario E2E Actualizado');
+        assert.equal(updData.user.country, 'Perú');
+
+        const txRes = await fetch(`${baseUrl}/api/admin-users/transactions`, { headers: adminAuth });
+        const txData = await txRes.json();
+        assert.equal(txRes.status, 200);
+        assert.equal(txData.success, true);
+        assert.ok(Array.isArray(txData.transactions));
+
+        const wdRes = await fetch(`${baseUrl}/api/admin-users/withdrawals`, { headers: adminAuth });
+        const wdData = await wdRes.json();
+        assert.equal(wdRes.status, 200);
+        assert.equal(wdData.success, true);
+        assert.ok(Array.isArray(wdData.withdrawals));
+    });
+
+    test('Webhook alias /api/webhooks/stripe handles checkout.session.expired, coupon alert & /pago-exitoso', async () => {
+        const evtExpiredId = `evt_exp_${Date.now()}`;
+        createdEventIds.push(evtExpiredId);
+        const recoveryUrl = 'https://checkout.stripe.com/c/pay/recovery_test_123';
+        const signed = signStripeEvent({
+            id: evtExpiredId,
+            type: 'checkout.session.expired',
+            data: {
+                object: {
+                    id: `cs_exp_${Date.now()}`,
+                    customer_details: { email: TEST_EMAIL, name: 'Usuario E2E' },
+                    metadata: { userId: testUser.id, planName: 'Plan TRIANUAL' },
+                    after_expiration: { recovery: { url: recoveryUrl } }
+                }
+            }
+        });
+
+        const r1 = await fetch(`${baseUrl}/api/webhooks/stripe`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'stripe-signature': signed.sig },
+            body: signed.body
+        });
+        const d1 = await r1.json();
+        assert.equal(r1.status, 200);
+        assert.equal(d1.received, true);
+        assert.equal(d1.duplicate, false);
+        assert.equal(d1.handled, true);
+
+        const r2 = await fetch(`${baseUrl}/api/webhooks/stripe`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'stripe-signature': signed.sig },
+            body: signed.body
+        });
+        const d2 = await r2.json();
+        assert.equal(r2.status, 200);
+        assert.equal(d2.duplicate, true);
+
+        const cartMail = mailer.buildAbandonedCartEmailContent({
+            name: 'Ana',
+            planName: 'Plan TRIANUAL',
+            recoveryUrl
+        });
+        assert.ok(cartMail.html.includes(recoveryUrl));
+
+        const couponAlert = mailer.buildSalesAlertContent({
+            eventType: 'new_subscription',
+            customerEmail: 'ana@example.com',
+            customerName: 'Ana',
+            planName: 'Plan TRIANUAL',
+            amountFormatted: '$162.00 USD',
+            status: 'paid',
+            stripeId: 'cs_123',
+            couponCode: 'PROMO10',
+            discountFormatted: '$18.00 USD'
+        });
+        assert.ok(couponAlert.html.includes('PROMO10'));
+        assert.ok(couponAlert.html.includes('$18.00 USD'));
+
+        const pagoRes = await fetch(`${baseUrl}/pago-exitoso`);
+        assert.equal(pagoRes.status, 200);
     });
 });

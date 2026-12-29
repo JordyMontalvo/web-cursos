@@ -92,7 +92,7 @@ app.use((req, res, next) => {
 app.use(cors());
 
 // ── CRÍTICO: Webhook de Stripe debe recibir raw body ANTES de express.json() ──
-app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
+async function handleStripeWebhookReq(req, res) {
     const signature = req.headers['stripe-signature'];
     if (!signature) {
         return res.status(400).json({ success: false, message: 'Falta cabecera stripe-signature' });
@@ -104,7 +104,9 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async
         const status = err.status || 500;
         return res.status(status).json({ success: false, message: err.message });
     }
-});
+}
+app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), handleStripeWebhookReq);
+app.post('/api/webhooks/stripe', express.raw({ type: 'application/json' }), handleStripeWebhookReq);
 
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
@@ -168,16 +170,22 @@ async function authMiddleware(req, res, next) {
         if (decoded.purpose) {
             return res.status(401).json({ success: false, message: 'Token inválido.' });
         }
+        // Rechazar tokens heredados (ej. ObjectId de MongoDB sin jti) sin provocar error 500 en Prisma
+        if (!decoded.id || !isUuid(decoded.id) || !decoded.jti) {
+            return res.status(401).json({
+                success: false,
+                code: 'SESSION_EXPIRED',
+                message: 'Tu sesión expiró por la actualización de la plataforma. Inicia sesión nuevamente.'
+            });
+        }
         // Verificar sesión activa en PostgreSQL (Numeral 4A: máx. 3 dispositivos)
-        if (decoded.jti) {
-            const active = await verifyActiveSession(decoded);
-            if (!active) {
-                return res.status(401).json({
-                    success: false,
-                    code: 'SESSION_REVOKED',
-                    message: 'Tu sesión fue cerrada o expiró. Inicia sesión nuevamente.'
-                });
-            }
+        const active = await verifyActiveSession(decoded);
+        if (!active) {
+            return res.status(401).json({
+                success: false,
+                code: 'SESSION_REVOKED',
+                message: 'Tu sesión fue cerrada o expiró. Inicia sesión nuevamente.'
+            });
         }
         req.user = decoded;
         next();
@@ -456,6 +464,94 @@ app.post('/api/auth/login', async (req, res) => {
     }
 });
 
+app.post('/api/auth/google', async (req, res) => {
+    try {
+        const { token, credential, ref } = req.body || {};
+        const idToken = token || credential;
+        if (!idToken || typeof idToken !== 'string') {
+            return res.status(400).json({ success: false, message: 'Token de Google requerido.' });
+        }
+
+        const expectedClientId = process.env.GOOGLE_CLIENT_ID || '841725081856-japgunu2lo2im84i33vlq45odjgh4ijt.apps.googleusercontent.com';
+        const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+        if (!verifyRes.ok) {
+            return res.status(401).json({ success: false, message: 'Token de Google inválido o expirado.' });
+        }
+        const data = await verifyRes.json();
+        if (!data || !data.sub || !data.email) {
+            return res.status(401).json({ success: false, message: 'Datos de Google incompletos.' });
+        }
+        if (data.aud !== expectedClientId) {
+            return res.status(401).json({ success: false, message: 'Token de Google no corresponde a esta aplicación.' });
+        }
+
+        const normalizedEmail = String(data.email).toLowerCase().trim();
+        let user = await prisma.user.findFirst({
+            where: {
+                OR: [
+                    { googleId: String(data.sub) },
+                    { email: normalizedEmail }
+                ]
+            }
+        });
+
+        if (user) {
+            const patch = {};
+            if (!user.googleId) patch.googleId = String(data.sub);
+            if (!user.avatar && data.picture) patch.avatar = String(data.picture);
+            if (Object.keys(patch).length > 0) {
+                user = await prisma.user.update({ where: { id: user.id }, data: patch });
+            }
+        } else {
+            const relation = await resolveRelation(ref, 'user');
+            user = await prisma.user.create({
+                data: {
+                    name: String(data.name || normalizedEmail.split('@')[0]).trim(),
+                    email: normalizedEmail,
+                    googleId: String(data.sub),
+                    avatar: data.picture ? String(data.picture) : null,
+                    provider: 'google',
+                    role: 'user',
+                    referredById: relation.referredById,
+                    invitedByRole: relation.invitedByRole,
+                    teamDirectorId: relation.teamDirectorId,
+                    registeredRole: relation.registeredRole
+                }
+            });
+            mailer.sendWelcomeEmail({
+                email: user.email,
+                name: user.name
+            }).catch((err) => logger.error('welcome_email_google_failed', { error: err.message }));
+        }
+
+        const sessionResult = await attemptCreateSession(user, {
+            userAgent: req.headers['user-agent'],
+            ipAddress: extractClientIp(req)
+        });
+
+        if (sessionResult.limitReached) {
+            return res.status(409).json({
+                success: false,
+                code: 'SESSION_LIMIT_REACHED',
+                maxSessions: sessionResult.maxSessions,
+                message: `Has alcanzado el límite máximo de ${sessionResult.maxSessions} dispositivos simultáneos. Cierra una sesión activa para continuar.`,
+                sessionLimitToken: sessionResult.sessionLimitToken,
+                activeSessions: sessionResult.activeSessions
+            });
+        }
+
+        res.json({
+            success: true,
+            token: sessionResult.token,
+            session: sessionResult.session,
+            user: serializeUser(user)
+        });
+    } catch (error) {
+        logger.error('google_login_error', { message: error.message });
+        res.status(500).json({ success: false, message: 'Error al iniciar sesión con Google' });
+    }
+});
+
 app.post('/api/auth/sessions/revoke-and-login', async (req, res) => {
     try {
         const { sessionLimitToken, sessionId } = req.body || {};
@@ -605,16 +701,60 @@ app.get('/api/auth/check-access', authMiddleware, async (req, res) => {
     try {
         const user = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
-        const hasAccess = user.role === 'admin' || userHasActiveMembership(user);
+        const hasMembership = userHasActiveMembership(user);
+        const hasAccess = user.role === 'admin' || hasMembership;
         res.json({
             success: true,
             hasAccess,
+            hasMembership,
             role: user.role,
             membershipPlan: user.membershipPlan,
-            membershipExpiresAt: user.membershipExpiresAt
+            membershipExpiresAt: user.membershipExpiresAt,
+            progress: user.progress || {}
         });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error verificando acceso' });
+    }
+});
+
+app.get('/api/auth/progress', authMiddleware, async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({
+            where: { id: req.user.id },
+            select: { progress: true }
+        });
+        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
+        res.json({ success: true, progress: user.progress || {} });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error obteniendo progreso' });
+    }
+});
+
+app.post('/api/auth/progress', authMiddleware, async (req, res) => {
+    try {
+        const { courseId, progressData } = req.body || {};
+        if (!courseId || typeof courseId !== 'string' || !courseId.trim()) {
+            return res.status(400).json({ success: false, message: 'courseId requerido.' });
+        }
+        if (!progressData || typeof progressData !== 'object' || Array.isArray(progressData)) {
+            return res.status(400).json({ success: false, message: 'progressData inválido.' });
+        }
+        const user = await prisma.user.findUnique({
+            where: { id: req.user.id },
+            select: { progress: true }
+        });
+        if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
+        const currentProgress = (user.progress && typeof user.progress === 'object' && !Array.isArray(user.progress))
+            ? user.progress
+            : {};
+        const nextProgress = { ...currentProgress, [courseId.trim()]: progressData };
+        await prisma.user.update({
+            where: { id: req.user.id },
+            data: { progress: nextProgress }
+        });
+        res.json({ success: true, progress: nextProgress });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error guardando progreso' });
     }
 });
 
@@ -740,7 +880,7 @@ app.get('/api/landing-config', async (req, res) => {
     }
 });
 
-app.put('/api/admin/landing-config', authMiddleware, adminMiddleware, async (req, res) => {
+async function handleSaveLandingConfig(req, res) {
     try {
         let config = await prisma.landingConfig.findFirst();
         const b = req.body || {};
@@ -758,7 +898,10 @@ app.put('/api/admin/landing-config', authMiddleware, adminMiddleware, async (req
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error guardando landing config' });
     }
-});
+}
+
+app.put('/api/admin/landing-config', authMiddleware, adminMiddleware, handleSaveLandingConfig);
+app.put('/api/landing-config', authMiddleware, adminMiddleware, handleSaveLandingConfig);
 
 // ── Documentos legales ─────────────────────────────────────────
 const sendLegal = (fn) => async (req, res) => {
@@ -861,13 +1004,16 @@ app.delete('/api/admin/memberships/:id', authMiddleware, adminMiddleware, async 
 // Stripe Checkout Session (reemplaza Izipay)
 app.post('/api/stripe/create-checkout-session', authMiddleware, async (req, res) => {
     try {
-        const { membershipId, couponCode } = req.body || {};
-        if (!membershipId || !isUuid(membershipId)) {
+        const { membershipId, priceId, price_id, couponCode } = req.body || {};
+        const lookupPriceId = String(priceId || price_id || '').trim();
+        if ((!membershipId || !isUuid(membershipId)) && !lookupPriceId) {
             return res.status(400).json({ success: false, message: 'Plan de membresía inválido.' });
         }
         const user = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!user) return res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
-        const membership = await prisma.membership.findUnique({ where: { id: membershipId } });
+        const membership = (membershipId && isUuid(membershipId))
+            ? await prisma.membership.findUnique({ where: { id: membershipId } })
+            : await prisma.membership.findUnique({ where: { stripePriceId: lookupPriceId } });
         if (!membership) return res.status(404).json({ success: false, message: 'Plan no encontrado.' });
 
         const originUrl = req.headers.origin || `${req.protocol}://${req.get('host')}`;
@@ -1083,11 +1229,112 @@ app.post('/api/admin/users', authMiddleware, adminMiddleware, async (req, res) =
     }
 });
 
+async function handleAdminUpdateUser(req, res) {
+    try {
+        const userId = req.params.id || req.query.id;
+        if (!isUuid(userId)) {
+            return res.status(400).json({ success: false, message: 'ID de usuario inválido' });
+        }
+        const existing = await prisma.user.findUnique({ where: { id: userId } });
+        if (!existing) {
+            return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
+        }
+
+        const {
+            password, name, lastName, email, phone, country,
+            role, permissions, canCreate, canEdit, sellerCommission, sellerCode
+        } = req.body || {};
+
+        const data = {};
+        let passwordChanged = false;
+
+        if (password !== undefined && password !== '') {
+            if (String(password).length < 6) {
+                return res.status(400).json({ success: false, message: 'La contraseña debe tener al menos 6 caracteres' });
+            }
+            data.passwordHash = await bcrypt.hash(String(password), 12);
+            passwordChanged = true;
+        }
+        if (name !== undefined) data.name = String(name).trim();
+        if (lastName !== undefined) data.lastName = lastName === null ? null : String(lastName).trim();
+        if (phone !== undefined) data.phone = phone === null ? null : String(phone).trim();
+        if (country !== undefined) data.country = country === null ? null : String(country).trim();
+        if (role !== undefined && ['user', 'admin', 'vendedor', 'director'].includes(role)) {
+            data.role = role;
+        }
+        if (Array.isArray(permissions)) data.permissions = permissions;
+        if (canCreate !== undefined) data.canCreate = Boolean(canCreate);
+        if (canEdit !== undefined) data.canEdit = Boolean(canEdit);
+        if (sellerCommission !== undefined && !Number.isNaN(Number(sellerCommission))) {
+            data.sellerCommission = Number(sellerCommission);
+        }
+
+        if (email !== undefined) {
+            const normalizedEmail = String(email).toLowerCase().trim();
+            if (!normalizedEmail) {
+                return res.status(400).json({ success: false, message: 'Correo electrónico inválido' });
+            }
+            if (normalizedEmail !== existing.email) {
+                const emailTaken = await prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } });
+                if (emailTaken) {
+                    return res.status(409).json({ success: false, message: 'El correo electrónico ya está registrado' });
+                }
+                data.email = normalizedEmail;
+            }
+        }
+
+        if (sellerCode !== undefined) {
+            const trimmedCode = String(sellerCode || '').trim().toUpperCase();
+            if (trimmedCode) {
+                const codeInUse = await prisma.user.findFirst({
+                    where: { sellerCode: trimmedCode, NOT: { id: userId } },
+                    select: { id: true }
+                });
+                if (codeInUse) {
+                    return res.status(400).json({ success: false, message: `El código de vendedor "${trimmedCode}" ya está en uso` });
+                }
+                data.sellerCode = trimmedCode;
+            } else {
+                data.sellerCode = null;
+            }
+        }
+
+        const updated = await prisma.user.update({ where: { id: userId }, data });
+        if (passwordChanged) {
+            await revokeAllSessions(userId);
+        }
+        res.json({ success: true, message: 'Usuario actualizado', user: serializeUser(updated) });
+    } catch (error) {
+        logger.error('admin_update_user_error', { message: error.message });
+        res.status(500).json({ success: false, message: 'Error actualizando usuario' });
+    }
+}
+
+app.put('/api/admin/users', authMiddleware, adminMiddleware, handleAdminUpdateUser);
+app.put('/api/admin/users/:id', authMiddleware, adminMiddleware, handleAdminUpdateUser);
+
+app.delete('/api/admin/users/:id', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const userId = req.params.id;
+        if (!isUuid(userId)) return res.status(400).json({ success: false, message: 'ID inválido' });
+        if (userId === req.user.id) {
+            return res.status(400).json({ success: false, message: 'No puedes eliminar tu propia cuenta de administrador.' });
+        }
+        await prisma.user.delete({ where: { id: userId } });
+        res.json({ success: true, message: 'Usuario eliminado' });
+    } catch (error) {
+        if (error && error.code === 'P2025') {
+            return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
+        }
+        res.status(500).json({ success: false, message: 'Error eliminando usuario' });
+    }
+});
+
 app.put('/api/admin/users/:id/membership', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
-        const { membershipId, durationDays, revoke } = req.body || {};
-        if (revoke) {
+        const { membershipId, durationDays, revoke, action } = req.body || {};
+        if (revoke === true || action === 'revoke') {
             const updated = await prisma.user.update({
                 where: { id: req.params.id },
                 data: { activeMembershipId: null, membershipPlan: null, membershipExpiresAt: null, membershipAutoRenew: false }
@@ -1098,8 +1345,10 @@ app.put('/api/admin/users/:id/membership', authMiddleware, adminMiddleware, asyn
         const membership = await prisma.membership.findUnique({ where: { id: membershipId } });
         if (!membership) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
 
-        const days = Number(durationDays || membership.durationDays || 30);
-        const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+        const rawDays = durationDays !== undefined ? Number(durationDays) : Number(membership.durationDays || 0);
+        const expiresAt = rawDays === 0
+            ? new Date('2099-12-31T23:59:59.000Z')
+            : new Date(Date.now() + rawDays * 24 * 60 * 60 * 1000);
         const updated = await prisma.user.update({
             where: { id: req.params.id },
             data: { activeMembershipId: membership.id, membershipPlan: membership.name, membershipExpiresAt: expiresAt }
@@ -1107,6 +1356,92 @@ app.put('/api/admin/users/:id/membership', authMiddleware, adminMiddleware, asyn
         res.json({ success: true, user: serializeUser(updated) });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error actualizando membresía' });
+    }
+});
+
+app.get('/api/admin-users/transactions', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const list = await prisma.transaction.findMany({
+            include: { user: { select: { id: true, name: true, lastName: true, email: true } } },
+            orderBy: { createdAt: 'desc' }
+        });
+        const transactions = list.map((t) => ({
+            ...serializeTransaction(t),
+            userId: t.user ? {
+                _id: t.user.id,
+                id: t.user.id,
+                name: t.user.name,
+                lastName: t.user.lastName,
+                email: t.user.email
+            } : null
+        }));
+        res.json({ success: true, transactions });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error obteniendo transacciones' });
+    }
+});
+
+app.get('/api/admin-users/withdrawals', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const list = await prisma.transaction.findMany({
+            where: { type: 'withdrawal' },
+            include: { user: { select: { id: true, name: true, lastName: true, email: true, sellerBalance: true } } },
+            orderBy: { createdAt: 'desc' }
+        });
+        const withdrawals = list.map((t) => ({
+            ...serializeTransaction(t),
+            userId: t.user ? {
+                _id: t.user.id,
+                id: t.user.id,
+                name: t.user.name,
+                lastName: t.user.lastName,
+                email: t.user.email,
+                sellerBalance: Number(t.user.sellerBalance || 0)
+            } : null
+        }));
+        res.json({ success: true, withdrawals });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error obteniendo retiros' });
+    }
+});
+
+app.put('/api/admin-users/withdrawals', authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+        const { transactionId, status } = req.body || {};
+        if (!isUuid(transactionId) || !['approved', 'rejected'].includes(status)) {
+            return res.status(400).json({ success: false, message: 'Datos de retiro inválidos' });
+        }
+
+        const result = await prisma.$transaction(async (tx) => {
+            const trans = await tx.transaction.findUnique({ where: { id: transactionId } });
+            if (!trans || trans.type !== 'withdrawal') {
+                return { status: 404, body: { success: false, message: 'Retiro no encontrado' } };
+            }
+            if (trans.status !== 'pending') {
+                return { status: 400, body: { success: false, message: 'La solicitud ya fue procesada' } };
+            }
+            const seller = await tx.user.findUnique({ where: { id: trans.userId } });
+            if (!seller) {
+                return { status: 404, body: { success: false, message: 'Vendedor no encontrado' } };
+            }
+            if (status === 'approved') {
+                if (Number(seller.sellerBalance || 0) < Number(trans.amount || 0)) {
+                    return { status: 400, body: { success: false, message: 'Saldo insuficiente del vendedor' } };
+                }
+                await tx.user.update({
+                    where: { id: seller.id },
+                    data: { sellerBalance: { decrement: trans.amount } }
+                });
+            }
+            await tx.transaction.update({
+                where: { id: trans.id },
+                data: { status }
+            });
+            return { status: 200, body: { success: true, message: 'Retiro actualizado' } };
+        });
+        return res.status(result.status).json(result.body);
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Error procesando retiro' });
     }
 });
 
@@ -1322,7 +1657,7 @@ app.delete('/api/courses/:courseId/chapters/:chapterId', authMiddleware, adminMi
     }
 });
 
-app.post('/api/courses/:courseId/chapters/:chapterId/episodes', authMiddleware, adminMiddleware, async (req, res) => {
+async function handleCreateEpisode(req, res) {
     try {
         if (!isUuid(req.params.chapterId)) return res.status(400).json({ success: false, message: 'ID inválido' });
         const { title, videoUrl, bunnyVideoId, bunnyLibraryId, duration, description, thumbnail, order } = req.body || {};
@@ -1349,7 +1684,10 @@ app.post('/api/courses/:courseId/chapters/:chapterId/episodes', authMiddleware, 
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error creando episodio' });
     }
-});
+}
+
+app.post('/api/courses/:courseId/chapters/:chapterId/episodes', authMiddleware, adminMiddleware, handleCreateEpisode);
+app.post('/api/courses/:courseId/chapters/:chapterId/episodes/new', authMiddleware, adminMiddleware, handleCreateEpisode);
 
 app.put('/api/courses/:courseId/chapters/:chapterId/episodes/:episodeId', authMiddleware, adminMiddleware, async (req, res) => {
     try {
@@ -1746,6 +2084,7 @@ app.get('/login', (req, res) => res.sendFile(path.join(publicDir, 'login.html'))
 app.get('/register', (req, res) => res.sendFile(path.join(publicDir, 'register.html')));
 app.get('/membresia', (req, res) => res.sendFile(path.join(publicDir, 'membresia.html')));
 app.get('/membresias', (req, res) => res.sendFile(path.join(publicDir, 'membresia.html')));
+app.get('/pago-exitoso', (req, res) => res.sendFile(path.join(publicDir, 'membresia.html')));
 app.get('/perfil', (req, res) => res.sendFile(path.join(publicDir, 'perfil.html')));
 app.get('/admin-login', (req, res) => res.sendFile(path.join(publicDir, 'admin-login.html')));
 app.get('/vendedor-login', (req, res) => res.sendFile(path.join(publicDir, 'vendedor-login.html')));

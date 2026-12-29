@@ -3,6 +3,41 @@
  * y cierre de sesión real en el backend.
  */
 (function () {
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    function isTokenStructurallyValid(token) {
+        if (!token || typeof token !== 'string') return false;
+        const parts = token.split('.');
+        if (parts.length !== 3) return false;
+        try {
+            let base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+            while (base64.length % 4) base64 += '=';
+            const payload = JSON.parse(atob(base64));
+            if (!payload || !UUID_RE.test(payload.id || '')) return false;
+            if (typeof payload.jti !== 'string' || payload.jti.length === 0) return false;
+            if (payload.exp && payload.exp * 1000 <= Date.now()) return false;
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    function purgeInvalidSession() {
+        try {
+            const token = localStorage.getItem('authToken');
+            if (token && !isTokenStructurallyValid(token)) {
+                localStorage.removeItem('authToken');
+                localStorage.removeItem('authUser');
+                localStorage.removeItem('adminToken');
+                return true;
+            }
+        } catch { /* ignore */ }
+        return false;
+    }
+
+    // Purgar inmediatamente sesiones heredadas (MongoDB ObjectId sin jti o expiradas)
+    purgeInvalidSession();
+
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
             '&': '&amp;',
@@ -138,6 +173,8 @@
 
     window.SessionGuard = {
         openSessionLimitModal,
-        logoutSession
+        logoutSession,
+        isTokenStructurallyValid,
+        purgeInvalidSession
     };
 })();

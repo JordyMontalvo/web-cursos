@@ -545,6 +545,7 @@
 
     <!-- <script src="https://accounts.google.com/gsi/client" async defer></script> -->
     <script src="/config.js"></script>
+    <script src="/session-guard.js"></script>
     <script>
         // ── Rol que acepta esta página de login ──────────────────────
         // 'user' (usuario con membresía) | 'vendedor' | 'admin'
@@ -567,7 +568,7 @@
         (function () {
             const token = localStorage.getItem('authToken');
             const user = JSON.parse(localStorage.getItem('authUser') || 'null');
-            if (token && user && normalizeRole(user.role) === LOGIN_ROLE) {
+            if (token && user && (!window.SessionGuard || window.SessionGuard.isTokenStructurallyValid(token)) && normalizeRole(user.role) === LOGIN_ROLE) {
                 if (LOGIN_ROLE === 'admin') window.location.href = '/admin';
                 else if (LOGIN_ROLE === 'vendedor') window.location.href = (user.role === 'director' ? '/director' : '/vendedor');
                 else window.location.href = safeRedirect('/');
@@ -764,7 +765,6 @@
             }
         });
     </script>
-    <script src="/session-guard.js"></script>
 </body>
 
 </html>

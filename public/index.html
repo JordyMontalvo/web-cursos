@@ -5,7 +5,25 @@
   <script>
     (function () {
       var token = localStorage.getItem('authToken');
-      if (!token) {
+      var valid = false;
+      if (token && typeof token === 'string') {
+        var parts = token.split('.');
+        if (parts.length === 3) {
+          try {
+            var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+            while (b64.length % 4) b64 += '=';
+            var payload = JSON.parse(atob(b64));
+            var uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            valid = !!(payload && uuidRe.test(payload.id || '') && typeof payload.jti === 'string' && payload.jti.length > 0 && (!payload.exp || payload.exp * 1000 > Date.now()));
+          } catch (e) { valid = false; }
+        }
+      }
+      if (!valid) {
+        if (token) {
+          localStorage.removeItem('authToken');
+          localStorage.removeItem('authUser');
+          localStorage.removeItem('adminToken');
+        }
         document.documentElement.style.display = 'none';
         var qs = window.location.search || '';
         window.location.replace('/membresia' + qs);
@@ -193,6 +211,7 @@
   </section>
 
   <script src="/config.js"></script>
+  <script src="/session-guard.js"></script>
 
 
 
@@ -221,7 +240,7 @@
                         <a href="/perfil" style="display:flex;align-items:center;gap:.5rem;padding:.6rem .875rem;border-radius:10px;font-size:.875rem;color:rgba(255,255,255,.7);text-decoration:none;transition:background .15s;">👤 Perfil</a>
                         ${user.role === 'admin' ? '<a href="/admin" style="display:flex;align-items:center;gap:.5rem;padding:.6rem .875rem;border-radius:10px;font-size:.875rem;color:rgba(255,255,255,.7);text-decoration:none;">⚙️ Admin</a>' : ''}
                         <div style="height:1px;background:rgba(255,255,255,.07);margin:.25rem 0;"></div>
-                        <div onclick="localStorage.removeItem('authToken');localStorage.removeItem('authUser');location.href='/login'" style="display:flex;align-items:center;gap:.5rem;padding:.6rem .875rem;border-radius:10px;font-size:.875rem;color:#FF6B70;cursor:pointer;">🚪 Cerrar sesión</div>
+                        <div onclick="if(window.SessionGuard){window.SessionGuard.logoutSession().finally(function(){location.href='/login';});}else{localStorage.removeItem('authToken');localStorage.removeItem('authUser');location.href='/login';}" style="display:flex;align-items:center;gap:.5rem;padding:.6rem .875rem;border-radius:10px;font-size:.875rem;color:#FF6B70;cursor:pointer;">🚪 Cerrar sesión</div>
                     </div>
                 </div>`;
         const badge = actionsEl.querySelector('.user-badge-idx');
