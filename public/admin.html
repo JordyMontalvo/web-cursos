@@ -395,6 +395,14 @@
                             <option value="empresa">🏢 Clientes directos de la empresa</option>
                             <option value="vendedores">👤 Clientes de vendedores o directores</option>
                         </select>
+                        <select id="clientStatusFilter" aria-label="Estado de suscripción" onchange="usersCurrentPage = 1; filterUsersTable(document.getElementById('usersSearchInput').value)"
+                            style="padding:.6rem 1rem;background:rgba(20,20,35,.85);border:1px solid rgba(255,255,255,.12);border-radius:10px;color:#fff;font-family:inherit;font-size:.875rem;cursor:pointer;">
+                            <option value="all">Estado: Todos</option>
+                            <option value="active">Activos</option>
+                            <option value="none">Sin membresía</option>
+                            <option value="expired">Vencidos</option>
+                        </select>
+                        <button type="button" onclick="exportClientsCsv()" style="background:#7C3AED;color:#fff;border:none;padding:.6rem 1.1rem;border-radius:10px;font-weight:700;font-size:.85rem;cursor:pointer;font-family:inherit;">⬇ Exportar CSV (Excel)</button>
                     </div>
 
                     <div class="table-container" style="overflow-x:auto;border-radius:15px;border:1px solid rgba(255,255,255,.05);">
@@ -1340,10 +1348,20 @@
                         <option value="">-- Sin membresía --</option>
                     </select>
                 </div>
+                <p id="userMembershipCurrent" style="margin:.5rem 0;color:rgba(255,255,255,.75);font-size:.85rem;"></p>
+                <div class="form-group">
+                    <label for="userMembershipExpires">Vence el (opcional)</label>
+                    <input type="date" id="userMembershipExpires">
+                    <small style="display:block;margin-top:.35rem;color:rgba(255,255,255,.55);">Vacío: se cuenta la duración del plan desde hoy.</small>
+                    <div style="display:flex;gap:.5rem;margin-top:.5rem;flex-wrap:wrap;">
+                        <button type="button" class="btn-secondary" onclick="extendMembershipDate(30)">+30 días</button>
+                        <button type="button" class="btn-secondary" onclick="extendMembershipDate(365)">+1 año</button>
+                    </div>
+                </div>
                 <div class="form-actions" style="margin-top:1.5rem;">
                     <button class="btn-secondary" onclick="revokeUserMembership()"
                         style="border-color:rgba(255,75,85,.4);color:#FF6B70;">Revocar acceso</button>
-                    <button class="btn-primary" onclick="assignUserMembership()">Asignar</button>
+                    <button class="btn-primary" onclick="assignUserMembership()">Guardar</button>
                 </div>
             </div>
         </div>

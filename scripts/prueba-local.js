@@ -144,6 +144,15 @@ async function run() {
     await expect('editar texto del botón', 200, 'PUT', `/api/admin/memberships/${plan?._id}`, { buttonText: '  Quiero este plan  ' }, at);
     const withText = await expect('planes con texto nuevo', 200, 'GET', '/api/memberships');
     check('el texto del botón se guarda', (withText.memberships || []).some((m) => m._id === plan?._id && m.buttonText === 'Quiero este plan'));
+    const who = (await expect('lista de clientes', 200, 'GET', '/api/admin/users', null, at)).users?.find((u) => u.email === 'cliente@iatibet.test');
+    await expect('fijar vencimiento a mano', 200, 'PUT', `/api/admin/users/${who?._id}/membership`, { membershipId: plan?._id, expiresOn: '2030-05-20' }, at);
+    const after = (await expect('lista tras cambiar fecha', 200, 'GET', '/api/admin/users', null, at)).users?.find((u) => u._id === who?._id);
+    check('la fecha elegida se guarda', String(after?.membershipExpiresAt).startsWith('2030-05-21T04:59'), after?.membershipExpiresAt);
+    await expect('fecha no válida rechazada', 400, 'PUT', `/api/admin/users/${who?._id}/membership`, { membershipId: plan?._id, expiresOn: 'mañana' }, at);
+    await expect('registro con código en el nombre', 201, 'POST', '/api/auth/register', { name: '<img src=x onerror=alert(1)>', email: 'codigo@iatibet.test', password: 'Prueba-Local-123' });
+    const dirty = (await expect('lista con nombre limpio', 200, 'GET', '/api/admin/users', null, at)).users?.find((u) => u.email === 'codigo@iatibet.test');
+    check('el nombre no conserva etiquetas', dirty && !/[<>]/.test(dirty.name), dirty?.name);
+    await expect('eliminar cuenta de prueba', 200, 'DELETE', `/api/admin/users/${dirty?._id}`, null, at);
     await expect('borrar cupón', 200, 'DELETE', `/api/admin/coupons/${coupon.coupon?._id}`, null, at);
     const created = await expect('admin crea un cliente', 201, 'POST', '/api/admin/users', person('creado@iatibet.test'), at);
     await expect('admin asigna membresía', 200, 'PUT', `/api/admin/users/${created.user?.id}/membership`, { membershipId: plan?._id }, at);
@@ -311,6 +320,14 @@ async function run() {
     await expect('editar curso sin sesión', 401, 'PUT', `/api/courses/${target}`, { name: 'Intruso 2' });
     await expect('borrar curso sin sesión', 401, 'DELETE', `/api/courses/${target}`);
     await expect('subir imagen sin sesión', 401, 'POST', '/api/upload', {}); // sin archivo: no escribe nada
+
+    console.log('\nProtección contra registros masivos'); // al final: deja bloqueada la IP de prueba
+    let blocked = 0;
+    for (let i = 0; i < 20 && !blocked; i++) {
+        const r = await api('POST', '/api/auth/register', { name: 'x', email: 'no', password: '1' });
+        if (r.status === 429) blocked = i + 1;
+    }
+    check('registro masivo bloqueado', blocked > 0);
 
     console.log(`\nResultado: ${ok} correctas, ${failures.length} con fallo`);
 }

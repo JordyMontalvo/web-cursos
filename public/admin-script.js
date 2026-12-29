@@ -1565,7 +1565,7 @@ async function loadUsers() {
         const data = await res.json();
         if (data.success) {
             usersData = data.users;
-            renderAllUserTables(data.users);
+            filterUsersTable(document.getElementById('usersSearchInput')?.value || '');
         } else {
             showToast(data.message || 'Error', 'error');
         }
@@ -1591,34 +1591,84 @@ function renderAllUserTables(users) {
     updateAllCompanyLinks();
 }
 
+// Cliente directo de la empresa: sin referido, o referido por la propia empresa
+function isDirectClient(u) {
+    const ref = u.referredBy;
+    if (!ref) return true;
+    const owner = typeof ref === 'object' ? ref : (usersData || []).find(s => s._id === ref);
+    if (!owner) return true;
+    return !owner.role || owner.role === 'admin' || owner.sellerCode === 'TBEMP01';
+}
+
+function membershipStatus(u) {
+    if (!u.membershipExpiresAt) return 'none';
+    return new Date(u.membershipExpiresAt) > new Date() ? 'active' : 'expired';
+}
+
+// Los selectores de responsable y estado solo aplican a clientes; el buscador, a todos
+function matchesUserFilters(u, q) {
+    if (u.role === 'user') {
+        const origin = document.getElementById('clientOriginFilter')?.value || 'all';
+        const status = document.getElementById('clientStatusFilter')?.value || 'all';
+        if (origin === 'empresa' && !isDirectClient(u)) return false;
+        if (origin === 'vendedores' && isDirectClient(u)) return false;
+        if (status !== 'all' && membershipStatus(u) !== status) return false;
+    }
+    if (!q) return true;
+    return [u.name, u.email, u.lastName, u.phone, u.country, u.sellerCode].some(v => v?.toLowerCase().includes(q));
+}
+
 function filterUsersTable(query) {
     if (!usersData) return;
     const q = (query || '').toLowerCase().trim();
-    const originFilter = document.getElementById('clientOriginFilter')?.value || 'all';
+    renderAllUserTables(usersData.filter(u => matchesUserFilters(u, q)));
+}
 
-    const filtered = usersData.filter(u => {
-        // Filtro de origen solo aplica para rol 'user' (Clientes)
-        if (u.role === 'user') {
-            const isDirectCompany = !u.referredBy ||
-                (typeof u.referredBy === 'object' && (!u.referredBy.role || u.referredBy.role === 'admin' || u.referredBy.sellerCode === 'TBEMP01')) ||
-                (typeof u.referredBy === 'string' && u.referredBy === 'TBEMP01');
+// Descarga los clientes que se están viendo (todas las páginas), listos para Excel
+function exportClientsCsv() {
+    const q = (document.getElementById('usersSearchInput')?.value || '').toLowerCase().trim();
+    const clients = (usersData || []).filter(u => u.role === 'user' && matchesUserFilters(u, q));
+    if (!clients.length) return showToast('No hay clientes para exportar con ese filtro', 'error');
+    const cell = (value) => {
+        let text = String(value ?? '');
+        if (/^[=+\-@]/.test(text)) text = '\t' + text; // Excel no lo interpreta como fórmula
+        return '"' + text.replace(/"/g, '""') + '"';
+    };
+    const status = { active: 'Activo', none: 'Sin membresía', expired: 'Vencido' };
+    const rows = [['Nombre', 'Correo', 'Teléfono', 'País', 'Plan', 'Estado', 'Fecha de vencimiento']].concat(clients.map(u => [
+        `${u.name || ''} ${u.lastName || ''}`.trim(), u.email, u.phone, u.country, u.membershipPlan || '', status[membershipStatus(u)],
+        u.membershipExpiresAt ? new Date(u.membershipExpiresAt).toLocaleDateString('es-PE') : ''
+    ]));
+    const blob = new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `clientes-iatibet-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
 
-            if (originFilter === 'empresa' && !isDirectCompany) return false;
-            if (originFilter === 'vendedores' && isDirectCompany) return false;
-        }
+async function deleteClient(userId) {
+    const u = (usersData || []).find(x => x._id === userId);
+    if (!u || !confirm(`¿Eliminar para siempre la cuenta de ${u.name} (${u.email})?\n\nNo se puede deshacer.`)) return;
+    try {
+        const res = await fetch(apiUrl(`/api/admin/users/${userId}`), { method: 'DELETE', headers: authHeaders() });
+        const data = await res.json();
+        if (!data.success) return showToast(data.message || 'No se pudo eliminar', 'error');
+        showToast('Cuenta eliminada');
+        loadUsers();
+    } catch (err) {
+        showToast('Error de conexión', 'error');
+    }
+}
 
-        if (!q) return true;
-        return (
-            u.name?.toLowerCase().includes(q) ||
-            u.email?.toLowerCase().includes(q) ||
-            u.lastName?.toLowerCase().includes(q) ||
-            u.phone?.toLowerCase().includes(q) ||
-            u.country?.toLowerCase().includes(q) ||
-            u.sellerCode?.toLowerCase().includes(q)
-        );
-    });
-
-    renderAllUserTables(filtered);
+// Suma días al vencimiento actual (o a hoy, si ya venció)
+function extendMembershipDate(days) {
+    const input = document.getElementById('userMembershipExpires');
+    const user = (usersData || []).find(u => u._id === editingUserId);
+    let base = input.value ? new Date(`${input.value}T12:00:00`) : new Date();
+    if (!input.value && user?.membershipExpiresAt && new Date(user.membershipExpiresAt) > base) base = new Date(user.membershipExpiresAt);
+    base.setDate(base.getDate() + days);
+    input.value = toLocalDatetimeInputValue(base).slice(0, 10);
 }
 
 function renderUserStatsBar(users, vendors, directors, admins) {
@@ -1642,7 +1692,7 @@ function renderUsersTable(users) {
     const tbody = document.getElementById('usersTableBody');
     const paginationContainer = document.getElementById('usersPagination');
     if (!users || users.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" class="loading-row"><p>No hay clientes registrados</p></td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="loading-row"><p>No hay clientes que mostrar</p></td></tr>';
         if (paginationContainer) paginationContainer.innerHTML = '';
         return;
     }
@@ -1657,9 +1707,7 @@ function renderUsersTable(users) {
         const expDate = u.membershipExpiresAt ? new Date(u.membershipExpiresAt).toLocaleDateString('es-PE') : '-';
 
         // Determinar patrocinador / responsable comercial
-        const isDirectCompany = !u.referredBy ||
-            (typeof u.referredBy === 'object' && (!u.referredBy.role || u.referredBy.role === 'admin' || u.referredBy.sellerCode === 'TBEMP01')) ||
-            (typeof u.referredBy === 'string' && u.referredBy === 'TBEMP01');
+        const isDirectCompany = isDirectClient(u);
 
         let sponsorHtml = '';
         if (isDirectCompany) {
@@ -1690,13 +1738,15 @@ function renderUsersTable(users) {
             <td style="font-size:.85rem;color:#fff;">${u.country || '-'}</td>
             <td style="font-size:.8rem;">${sponsorHtml}</td>
             <td>${isActive ? `<span style="background:rgba(79,255,176,.15);color:#4FFFB0;font-size:.75rem;font-weight:700;padding:.25rem .7rem;border-radius:100px;border:1px solid rgba(79,255,176,.3);">${u.membershipPlan || 'Activa'}</span>` : '<span style="color:rgba(255,255,255,.3);font-size:.8rem;">Sin membresía</span>'}</td>
-            <td style="font-size:.8rem;color:#fff;">${isActive ? expDate : '-'}</td>
+            <td style="font-size:.8rem;color:#fff;">${isActive ? expDate : (u.membershipExpiresAt ? `<span style="color:#FF9BA0;">Venció ${expDate}</span>` : '-')}</td>
             <td>
                 <div style="display:flex;gap:.4rem;">
                     <button onclick="openUserMembershipModal('${u._id}','${u.name.replace(/'/g, "\\'")}')"
                         title="Membresía" style="padding:.35rem .6rem;background:rgba(124,58,237,.3);border:1px solid rgba(124,58,237,.5);color:#c4b5fd;border-radius:8px;cursor:pointer;">💎</button>
                     <button onclick="openUserDetailsModal('${u._id}')"
                         title="Editar Perfil" style="padding:.35rem .6rem;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);color:rgba(255,255,255,.8);border-radius:8px;cursor:pointer;">📝</button>
+                    <button onclick="deleteClient('${u._id}')"
+                        title="Eliminar cuenta" style="padding:.35rem .6rem;background:rgba(255,75,85,.15);border:1px solid rgba(255,75,85,.4);color:#FF6B70;border-radius:8px;cursor:pointer;">🗑</button>
                 </div>
             </td>
         </tr>`;
@@ -2027,6 +2077,11 @@ async function openUserMembershipModal(userId, userName) {
         select.value = user.activeMembership;
     }
 
+    document.getElementById('userMembershipExpires').value = '';
+    document.getElementById('userMembershipCurrent').textContent = user?.membershipExpiresAt
+        ? `Vencimiento actual: ${new Date(user.membershipExpiresAt).toLocaleDateString('es-PE')}`
+        : 'Sin membresía actualmente.';
+
     document.getElementById('userMembershipModal').classList.add('active');
 }
 
@@ -2042,11 +2097,11 @@ async function assignUserMembership() {
         const res = await fetch(apiUrl(`/api/admin/users/${editingUserId}/membership`), {
             method: 'PUT',
             headers: authHeaders(),
-            body: JSON.stringify({ membershipId })
+            body: JSON.stringify({ membershipId, expiresOn: document.getElementById('userMembershipExpires').value || undefined })
         });
         const data = await res.json();
         if (data.success) {
-            showToast('Membresía asignada exitosamente');
+            showToast('Membresía guardada');
             closeUserMembershipModal();
             loadUsers();
         } else {

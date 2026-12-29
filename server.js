@@ -52,6 +52,7 @@ const {
 const mailer = require('./lib/mailer');
 const stripeLib = require('./lib/stripe');
 const { normalizeCouponCode, evaluateCoupon } = require('./lib/coupons');
+const { safeText } = require('./lib/safeText');
 const {
     DIRECTOR_CONTRACT_VERSION,
     DOCUMENT_TYPES,
@@ -228,7 +229,16 @@ const registerSchema = z.object({
     ref: z.string().optional()
 });
 
-app.post('/api/auth/register-director', async (req, res) => {
+const registerLimit = rateLimit(15, 15 * 60 * 1000);
+function cleanProfile(req, res, next) {
+    for (const f of ['name', 'lastName', 'phone', 'country', 'city', 'address', 'documentNumber']) {
+        if (req.body && req.body[f] !== undefined) req.body[f] = safeText(req.body[f]);
+    }
+    next();
+}
+const publicSignup = [(req, res, next) => registerLimit(req, res, next), cleanProfile];
+
+app.post('/api/auth/register-director', publicSignup, async (req, res) => {
     try {
         const result = await registerDirector(req.body);
         if (result.status) return res.status(result.status).json(result.body);
@@ -263,7 +273,7 @@ app.post('/api/auth/register-director', async (req, res) => {
     }
 });
 
-app.post('/api/auth/register-vendedor', async (req, res) => {
+app.post('/api/auth/register-vendedor', publicSignup, async (req, res) => {
     try {
         const { name, lastName, email, password, country, phone, address, documentType, documentNumber, ref, termsAccepted, termsVersion } = req.body || {};
         if (!name || !lastName || !email || !password || !country || !phone || !address || !documentType || !documentNumber) {
@@ -343,7 +353,7 @@ app.post('/api/auth/register-vendedor', async (req, res) => {
     }
 });
 
-app.post('/api/auth/register', async (req, res) => {
+app.post('/api/auth/register', publicSignup, async (req, res) => {
     try {
         const parsed = registerSchema.safeParse(req.body || {});
         if (!parsed.success) {
@@ -1129,16 +1139,20 @@ app.delete('/api/admin/coupons/:id', authMiddleware, adminMiddleware, async (req
 
 // Público: quien compra por primera vez aún no tiene cuenta. Con límite de intentos por IP
 // para que no se puedan adivinar códigos.
-const couponAttempts = new Map();
-function couponRateLimit(req, res, next) {
-    const ip = req.headers['x-real-ip'] || req.socket.remoteAddress || '';
-    const now = Date.now();
-    if (couponAttempts.size > 5000) couponAttempts.clear();
-    let entry = couponAttempts.get(ip);
-    if (!entry || now > entry.until) couponAttempts.set(ip, entry = { count: 0, until: now + 10 * 60 * 1000 });
-    if (++entry.count > 30) return res.status(429).json({ success: false, message: 'Demasiados intentos. Espera unos minutos.' });
-    next();
+// Límite de intentos por IP (nginx entrega la real en X-Real-IP)
+function rateLimit(max, windowMs) {
+    const attempts = new Map();
+    return (req, res, next) => {
+        const ip = req.headers['x-real-ip'] || req.socket.remoteAddress || '';
+        const now = Date.now();
+        if (attempts.size > 5000) attempts.clear();
+        let entry = attempts.get(ip);
+        if (!entry || now > entry.until) attempts.set(ip, entry = { count: 0, until: now + windowMs });
+        if (++entry.count > max) return res.status(429).json({ success: false, message: 'Demasiados intentos. Espera unos minutos.' });
+        next();
+    };
 }
+const couponRateLimit = rateLimit(30, 10 * 60 * 1000);
 
 app.post('/api/coupons/validate', couponRateLimit, async (req, res) => {
     try {
@@ -1305,6 +1319,9 @@ app.delete('/api/admin/users/:id', authMiddleware, adminMiddleware, async (req, 
         await prisma.user.delete({ where: { id: userId } });
         res.json({ success: true, message: 'Usuario eliminado' });
     } catch (error) {
+        if (error && error.code === 'P2003') {
+            return res.status(409).json({ success: false, message: 'Tiene pagos o comisiones registrados: no se puede eliminar. Revoca su membresía en su lugar.' });
+        }
         if (error && error.code === 'P2025') {
             return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
         }
@@ -1315,7 +1332,7 @@ app.delete('/api/admin/users/:id', authMiddleware, adminMiddleware, async (req, 
 app.put('/api/admin/users/:id/membership', authMiddleware, adminMiddleware, async (req, res) => {
     try {
         if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
-        const { membershipId, durationDays, revoke, action } = req.body || {};
+        const { membershipId, durationDays, expiresOn, revoke, action } = req.body || {};
         if (revoke === true || action === 'revoke') {
             const updated = await prisma.user.update({
                 where: { id: req.params.id },
@@ -1328,9 +1345,16 @@ app.put('/api/admin/users/:id/membership', authMiddleware, adminMiddleware, asyn
         if (!membership) return res.status(404).json({ success: false, message: 'Plan no encontrado' });
 
         const rawDays = durationDays !== undefined ? Number(durationDays) : Number(membership.durationDays || 0);
-        const expiresAt = rawDays === 0
+        // Fecha elegida por el administrador (fin del día, hora de Perú) o duración del plan desde hoy
+        let expiresAt = rawDays === 0
             ? new Date('2099-12-31T23:59:59.000Z')
             : new Date(Date.now() + rawDays * 24 * 60 * 60 * 1000);
+        if (expiresOn) {
+            expiresAt = new Date(`${String(expiresOn)}T23:59:59-05:00`);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(String(expiresOn)) || Number.isNaN(expiresAt.getTime())) {
+                return res.status(400).json({ success: false, message: 'Fecha de vencimiento no válida.' });
+            }
+        }
         const updated = await prisma.user.update({
             where: { id: req.params.id },
             data: { activeMembershipId: membership.id, membershipPlan: membership.name, membershipExpiresAt: expiresAt }
