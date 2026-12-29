@@ -304,7 +304,7 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
                     Mi Perfil
                 </button>
-                <button class="nav-tab" onclick="switchTab('cursos', this)">
+                <button class="nav-tab" onclick="switchTab('series', this)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c0 2 2 3 6 3s6-1 6-3v-5"/></svg>
                     Mis series
                 </button>
@@ -375,8 +375,8 @@
                     </form>
                 </div>
 
-                <!-- TAB: MIS CURSOS -->
-                <div id="tab-cursos" class="tab-panel">
+                <!-- TAB: MIS SERIES -->
+                <div id="tab-series" class="tab-panel">
                     <div class="panel-card">
                         <div class="panel-header">
                             <h2 class="panel-title">Tu Progreso</h2>
@@ -573,7 +573,7 @@
                 const last = JSON.parse(localStorage.getItem('lastPlayedCourse') || 'null');
                 if (last && last.courseId) {
                     container.innerHTML = `
-                        <div class="progress-card" onclick="window.location.href='/curso/${last.courseId}'" style="cursor:pointer;">
+                        <div class="progress-card" onclick="window.location.href='/serie/${last.courseId}'" style="cursor:pointer;">
                             <div class="progress-thumb" style="background-image:url('${last.courseThumbnail || '/images/default-course.jpg'}')"></div>
                             <div class="progress-info">
                                 <h4 style="font-weight:800; margin-bottom:0.25rem;">${last.courseName}</h4>

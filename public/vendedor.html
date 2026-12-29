@@ -1233,7 +1233,7 @@
     </div>
 
     <!-- Scripts -->
-    <script src="/config.js?v=2.4"></script>
+    <script src="/config.js?v=2.5"></script>
     <script src="/session-guard.js"></script>
     <script src="/legal-text.js?v=1"></script>
     <script src="/tax.js?v=2"></script>
@@ -1373,11 +1373,11 @@
                     const code = currentSeller.code || '';
 
                     // Referral selling link: [dominio]/membresias?ref=TB...
-                    const sellingUrl = `${window.location.origin}/membresias?ref=${code}`;
+                    const sellingUrl = `${PUBLIC_SITE_URL}/membresias?ref=${code}`;
                     document.getElementById('sellerLinkInput').value = sellingUrl;
                     if (isDirector) {
-                        document.getElementById('inviteSellerLinkInput').value = `${window.location.origin}/registro/vendedor?ref=${code}`;
-                        document.getElementById('inviteDirectorLinkInput').value = `${window.location.origin}/registro/director?ref=${code}`;
+                        document.getElementById('inviteSellerLinkInput').value = `${PUBLIC_SITE_URL}/registro/vendedor?ref=${code}`;
+                        document.getElementById('inviteDirectorLinkInput').value = `${PUBLIC_SITE_URL}/registro/director?ref=${code}`;
                     }
                     document.getElementById('retiroBalanceDisplay').textContent = `$ ${(currentSeller.balance || 0).toFixed(2)}`;
 

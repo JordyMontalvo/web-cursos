@@ -128,6 +128,10 @@ async function run() {
     await expect('editar plan', 200, 'PUT', `/api/admin/memberships/${plan?._id}`, { description: 'Editado' }, at);
     const coupon = await expect('crear cupón', 201, 'POST', '/api/admin/coupons', { code: 'PRUEBA10', type: 'percent', value: 10 }, at);
     await expect('cupón repetido rechazado', 409, 'POST', '/api/admin/coupons', { code: 'PRUEBA10', type: 'percent', value: 10 }, at);
+    for (const [u, to] of [['/curso/abc?ref=X', '/serie/abc?ref=X'], ['/curso.html?id=1', '/serie.html?id=1']]) {
+        const r = await fetch(BASE + u, { redirect: 'manual' });
+        check('dirección antigua ' + u + ' redirige', r.status === 301 && r.headers.get('location') === to, r.headers.get('location'));
+    }
     await expect('cliente valida cupón', 200, 'POST', '/api/coupons/validate', { code: 'prueba10', membershipId: plan?._id }, ct);
     const guest = await expect('visitante sin cuenta valida cupón', 200, 'POST', '/api/coupons/validate', { code: ' prueba 10 ', membershipId: plan?._id });
     check('descuento del 10% calculado', guest.pricing && Math.abs(guest.pricing.discount - guest.pricing.original * 0.1) < 0.01);

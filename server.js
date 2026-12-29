@@ -1478,7 +1478,7 @@ app.delete('/api/admin/categories/:id', authMiddleware, adminMiddleware, async (
     }
 });
 
-// ── Cursos, capítulos, episodios y reproducción Bunny Stream ───
+// ── Series, capítulos, episodios y reproducción Bunny Stream ───
 const courseInclude = {
     chapters: {
         orderBy: { order: 'asc' },
@@ -1502,7 +1502,7 @@ app.get('/api/courses', async (req, res) => {
         const includeAdminFields = isAdminRequest(req);
         res.json({ success: true, courses: await Promise.all(list.map((c) => resolveCourseMedia(c, { includeAdminFields }))) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error obteniendo cursos' });
+        res.status(500).json({ success: false, message: 'Error obteniendo series' });
     }
 });
 
@@ -1511,19 +1511,19 @@ app.get('/api/courses/featured', async (req, res) => {
         const list = await prisma.course.findMany({ where: { featured: true }, include: courseInclude, orderBy: { order: 'asc' } });
         res.json({ success: true, courses: await Promise.all(list.map((c) => resolveCourseMedia(c))) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error obteniendo cursos destacados' });
+        res.status(500).json({ success: false, message: 'Error obteniendo series destacadas' });
     }
 });
 
 app.get('/api/courses/:id', async (req, res) => {
     try {
-        if (!isUuid(req.params.id)) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
+        if (!isUuid(req.params.id)) return res.status(404).json({ success: false, message: 'Serie no encontrada' });
         const course = await prisma.course.findUnique({ where: { id: req.params.id }, include: courseInclude });
-        if (!course) return res.status(404).json({ success: false, message: 'Curso no encontrado' });
+        if (!course) return res.status(404).json({ success: false, message: 'Serie no encontrada' });
         const includeAdminFields = isAdminRequest(req);
         res.json({ success: true, course: await resolveCourseMedia(course, { includeAdminFields }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error obteniendo curso' });
+        res.status(500).json({ success: false, message: 'Error obteniendo la serie' });
     }
 });
 
@@ -1551,7 +1551,7 @@ app.post('/api/courses', authMiddleware, adminMiddleware, async (req, res) => {
         });
         res.status(201).json({ success: true, course: await resolveCourseMedia(course, { includeAdminFields: true }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error creando curso' });
+        res.status(500).json({ success: false, message: 'Error creando la serie' });
     }
 });
 
@@ -1580,7 +1580,7 @@ app.put('/api/courses/:id', authMiddleware, adminMiddleware, async (req, res) =>
         const course = await prisma.course.update({ where: { id: req.params.id }, data, include: courseInclude });
         res.json({ success: true, course: await resolveCourseMedia(course, { includeAdminFields: true }) });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error actualizando curso' });
+        res.status(500).json({ success: false, message: 'Error actualizando la serie' });
     }
 });
 
@@ -1588,9 +1588,9 @@ app.delete('/api/courses/:id', authMiddleware, adminMiddleware, async (req, res)
     try {
         if (!isUuid(req.params.id)) return res.status(400).json({ success: false, message: 'ID inválido' });
         await prisma.course.delete({ where: { id: req.params.id } });
-        res.json({ success: true, message: 'Curso eliminado' });
+        res.json({ success: true, message: 'Serie eliminada' });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error eliminando curso' });
+        res.status(500).json({ success: false, message: 'Error eliminando la serie' });
     }
 });
 
@@ -2069,7 +2069,12 @@ app.get('/perfil', (req, res) => res.sendFile(path.join(publicDir, 'perfil.html'
 app.get('/admin-login', (req, res) => res.sendFile(path.join(publicDir, 'admin-login.html')));
 app.get('/vendedor-login', (req, res) => res.sendFile(path.join(publicDir, 'vendedor-login.html')));
 app.get('/registro/vendedor', (req, res) => res.sendFile(path.join(publicDir, 'registro-vendedor.html')));
-app.get('/curso/:id', (req, res) => res.sendFile(path.join(publicDir, 'curso.html')));
+app.get('/serie/:id', (req, res) => res.sendFile(path.join(publicDir, 'serie.html')));
+// Direcciones antiguas ya compartidas o guardadas: llevan a la nueva
+app.get(['/curso/:id', '/curso.html'], (req, res) => {
+    const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+    res.redirect(301, (req.params.id ? `/serie/${encodeURIComponent(req.params.id)}` : '/serie.html') + query);
+});
 app.get('/admin', (req, res) => res.sendFile(path.join(publicDir, 'admin.html')));
 app.get('/admin/content/:id', (req, res) => res.sendFile(path.join(publicDir, 'content-manager.html')));
 app.get('/vendedor', (req, res) => res.sendFile(path.join(publicDir, 'vendedor.html')));
