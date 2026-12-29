@@ -493,7 +493,7 @@
 
         .hero p {
             font-size: 1.15rem;
-            color: rgba(255, 255, 255, 0.55);
+            color: #E5E7EB;
             max-width: 600px;
             margin: 0 auto 2.5rem;
             line-height: 1.7;
@@ -508,7 +508,7 @@
             flex-wrap: wrap;
             margin-bottom: 2.5rem;
             font-size: 0.875rem;
-            color: rgba(255, 255, 255, 0.5);
+            color: #E5E7EB;
         }
 
         .trust-item {
@@ -639,7 +639,7 @@
 
         .plan-desc {
             font-size: 0.875rem;
-            color: rgba(255, 255, 255, 0.5);
+            color: #E5E7EB;
             margin-bottom: 1.75rem;
             line-height: 1.6;
         }
@@ -664,13 +664,13 @@
 
         .plan-price-period {
             font-size: 0.875rem;
-            color: rgba(255, 255, 255, 0.4);
+            color: #E5E7EB;
             margin-top: 0.4rem;
         }
 
         .plan-original-price {
             font-size: 0.875rem;
-            color: rgba(255, 255, 255, 0.3);
+            color: #E5E7EB;
             text-decoration: line-through;
             margin-bottom: 1.5rem;
         }
@@ -690,10 +690,15 @@
             display: flex;
             align-items: flex-start;
             gap: 0.65rem;
-            font-size: 0.9rem;
-            color: rgba(255, 255, 255, 0.75);
+            font-size: 0.9375rem;
+            color: #E5E7EB;
             padding: 0.45rem 0;
             line-height: 1.5;
+        }
+
+        .plan-features li strong {
+            color: #FFFFFF;
+            font-weight: 800;
         }
 
         .plan-features li .check {
@@ -767,7 +772,7 @@
         .plan-note {
             text-align: center;
             font-size: 0.78rem;
-            color: rgba(255, 255, 255, 0.3);
+            color: #E5E7EB;
             margin-top: 0.75rem;
         }
 
@@ -808,7 +813,7 @@
 
         .section-subtitle {
             text-align: center;
-            color: rgba(255, 255, 255, 0.5);
+            color: #E5E7EB;
             font-size: 1rem;
             margin-bottom: 3.5rem;
         }
@@ -847,7 +852,7 @@
 
         .feature-card p {
             font-size: 0.875rem;
-            color: rgba(255, 255, 255, 0.5);
+            color: #E5E7EB;
             line-height: 1.6;
         }
 
@@ -890,7 +895,7 @@
 
         .faq-answer {
             font-size: 0.9rem;
-            color: rgba(255, 255, 255, 0.55);
+            color: #E5E7EB;
             line-height: 1.7;
             max-height: 0;
             overflow: hidden;
@@ -925,7 +930,7 @@
         }
 
         .guarantee-section p {
-            color: rgba(255, 255, 255, 0.55);
+            color: #E5E7EB;
             font-size: 0.95rem;
             line-height: 1.7;
         }
@@ -1492,7 +1497,7 @@
         <span style="font-size:1.5rem;">✅</span>
         <div>
             <div style="font-weight:700;font-size:0.95rem;">¡Ya tienes una membresía activa!</div>
-            <div style="font-size:0.8rem;color:rgba(255,255,255,0.5);" id="currentPlanInfo"></div>
+            <div style="font-size:0.8rem;color:#E5E7EB;" id="currentPlanInfo"></div>
         </div>
         <a href="/"
             style="margin-left:auto;background:rgba(79,255,176,0.15);border:1px solid rgba(79,255,176,0.3);color:#4FFFB0;padding:0.5rem 1rem;border-radius:10px;font-size:0.85rem;font-weight:700;text-decoration:none;">Ir
@@ -1707,13 +1712,13 @@
             <button class="checkout-close-btn" onclick="closeModal()" title="Cerrar">✕</button>
 
             <h3 style="margin-top: 0;">Adquirir Membresía</h3>
-            <p style="margin-bottom: 0.65rem; font-size: 0.82rem; color: rgba(255,255,255,0.5);">Completa tu compra y accede al instante a todos los capítulos disponibles, más los nuevos estrenos de lunes a viernes.</p>
+            <p style="margin-bottom: 0.65rem; font-size: 0.82rem; color: #E5E7EB;">Completa tu compra y accede al instante a todos los capítulos disponibles, más los nuevos estrenos de lunes a viernes.</p>
 
             <!-- RESUMEN DEL PLAN -->
             <div class="plan-summary">
                 <div>
                     <div class="plan-summary-name" id="modalPlanName">-</div>
-                    <div style="font-size:0.8rem;color:rgba(255,255,255,0.5);" id="modalPlanDuration">-</div>
+                    <div style="font-size:0.8rem;color:#E5E7EB;" id="modalPlanDuration">-</div>
                 </div>
                 <div class="plan-summary-price" id="modalPlanPrice">S/ -</div>
             </div>
@@ -2214,6 +2219,16 @@
 
             const escapeText = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+            // Frases que deben saltar a la vista. Desde el panel se puede resaltar cualquier otra
+            // escribiéndola entre dobles asteriscos: **así**.
+            const KEY_PHRASES = /(Ahorras \$\s?\d+(?:[.,]\d+)?(?:\s?USD)?|Precio congelado|Acceso asegurado a la saga completa)/gi;
+            const formatFeature = (text) => {
+                const safe = escapeText(text);
+                return safe.includes('**')
+                    ? safe.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+                    : safe.replace(KEY_PHRASES, '<strong>$1</strong>');
+            };
+
             const plansHtml = sorted.map((plan, i) => {
                 const isFeatured = plan.badge && (plan.badge.toLowerCase().includes('popular') || plan.badge.toLowerCase().includes('pro'));
                 const color = plan.color || '#7C3AED';
@@ -2224,7 +2239,7 @@
 
 
                 const featuresHtml = (plan.features || []).map(f =>
-                    `<li><span class="check">✓</span>${f}</li>`
+                    `<li><span class="check">✓</span><span>${formatFeature(f)}</span></li>`
                 ).join('') || `<li><span class="check">✓</span>Acceso completo a la plataforma</li>
          <li><span class="check">✓</span>Todas las series incluidas</li>
          <li><span class="check">✓</span>Certificados de logro</li>`;
