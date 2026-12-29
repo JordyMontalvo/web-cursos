@@ -63,8 +63,12 @@ jobs:
           DEST="${{ secrets.LIGHTSAIL_USER }}@${{ secrets.LIGHTSAIL_HOST }}:/var/www/iatibet"
 
           rsync -az -e "$SSH_OPTS" \
-            server.js package.json package-lock.json \
+            server.js package.json \
             "$DEST/"
+
+          if [ -f package-lock.json ]; then
+            rsync -az -e "$SSH_OPTS" package-lock.json "$DEST/"
+          fi
 
           for dir in lib public prisma scripts; do
             if [ -d "$dir" ]; then
@@ -83,14 +87,18 @@ jobs:
               set -e
               cd /var/www/iatibet
 
-              LOCK_HASH=$(sha256sum package-lock.json | awk "{print \$1}")
-              PREV_LOCK_HASH=$(cat .deploy-lock.sha256 2>/dev/null || echo "")
-              if [ "$LOCK_HASH" != "$PREV_LOCK_HASH" ]; then
-                echo "package-lock.json changed -> running npm ci --omit=dev"
-                npm ci --omit=dev
-                echo "$LOCK_HASH" > .deploy-lock.sha256
+              PKG_HASH=$(sha256sum package.json | awk "{print \$1}")
+              PREV_PKG_HASH=$(cat .deploy-pkg.sha256 2>/dev/null || echo "")
+              if [ "$PKG_HASH" != "$PREV_PKG_HASH" ]; then
+                echo "package.json changed -> running npm install --omit=dev"
+                if [ -f package-lock.json ]; then
+                  npm ci --omit=dev || npm install --omit=dev
+                else
+                  npm install --omit=dev
+                fi
+                echo "$PKG_HASH" > .deploy-pkg.sha256
               else
-                echo "package-lock.json unchanged -> skipping npm ci"
+                echo "package.json unchanged -> skipping npm install"
               fi
 
               PRISMA_HASH=$(find prisma -type f | sort | xargs sha256sum | sha256sum | awk "{print \$1}")
