@@ -452,24 +452,19 @@
         .social-btn svg { flex-shrink: 0; }
         .social-section { margin-bottom: 1.5rem; }
 
-        /* Computador y pantallas bajas: todo el formulario en una sola pantalla */
-        @media (min-width: 769px), (max-height: 760px) {
-            .auth-wrapper { padding: 12px; }
-            .auth-card { padding: 22px 28px; border-radius: 16px; }
-            .auth-logo { margin-bottom: 12px; }
-            .auth-logo-icon { width: 36px; height: 36px; }
-            .auth-title { font-size: 1.5rem; margin-bottom: 4px; }
-            .auth-subtitle { font-size: 0.85rem; line-height: 1.45; margin-bottom: 14px; }
-            .alert { padding: 8px 12px; margin-bottom: 10px; }
-            .form-group { margin-bottom: 10px; }
-            .form-label { margin-bottom: 4px; }
-            .form-input { padding: 10px 14px; }
-            .field-error { margin-top: 2px; }
-            .remember-row { margin-bottom: 10px; }
-            .btn-submit { padding: 12px; margin-top: 0; }
-            /* !important: el enlace inferior trae su margen escrito en la etiqueta */
-            .auth-footer { margin-top: 12px !important; }
-        }
+        /* Mismo tamaño de siempre. Solo cuando la pantalla es baja se reducen los espacios
+           (no las letras), y en pantallas angostas se conserva un margen a los lados. */
+        .auth-wrapper { padding: clamp(12px, 1.8vh, 1.5rem) clamp(16px, 5vw, 1.5rem); }
+        .auth-card { padding: clamp(18px, 4.4vh, 2.5rem) clamp(1.25rem, 6vw, 2.5rem); }
+        .auth-logo { margin-bottom: clamp(12px, 3.4vh, 2rem); }
+        .auth-subtitle { margin-bottom: clamp(14px, 3.4vh, 2rem); }
+        .alert { padding-block: clamp(8px, 1.5vh, 0.875rem); margin-bottom: clamp(10px, 2.1vh, 1.25rem); }
+        .form-group { margin-bottom: clamp(10px, 2.1vh, 1.25rem); }
+        .form-input { padding-block: clamp(10px, 1.5vh, 0.875rem); }
+        .remember-row { margin-bottom: clamp(10px, 2.1vh, 1.25rem); }
+        .btn-submit { padding-block: clamp(12px, 1.7vh, 1rem); margin-top: clamp(0px, 0.8vh, 0.5rem); }
+        /* !important: el enlace inferior trae su margen escrito en la etiqueta */
+        .auth-footer { margin-top: clamp(12px, 2.5vh, 1.5rem) !important; }
     </style>
 </head>
 
