@@ -141,6 +141,9 @@ async function run() {
     await expect('cupón aún no vigente', 400, 'POST', '/api/coupons/validate', { code: 'FUTURO', membershipId: plan?._id });
     await expect('crear cupón en otra moneda', 201, 'POST', '/api/admin/coupons', { code: 'SOLES', type: 'fixed', value: 5, currency: 'XXX' }, at);
     await expect('cupón en otra moneda rechazado', 400, 'POST', '/api/coupons/validate', { code: 'SOLES', membershipId: plan?._id });
+    await expect('editar texto del botón', 200, 'PUT', `/api/admin/memberships/${plan?._id}`, { buttonText: '  Quiero este plan  ' }, at);
+    const withText = await expect('planes con texto nuevo', 200, 'GET', '/api/memberships');
+    check('el texto del botón se guarda', (withText.memberships || []).some((m) => m._id === plan?._id && m.buttonText === 'Quiero este plan'));
     await expect('borrar cupón', 200, 'DELETE', `/api/admin/coupons/${coupon.coupon?._id}`, null, at);
     const created = await expect('admin crea un cliente', 201, 'POST', '/api/admin/users', person('creado@iatibet.test'), at);
     await expect('admin asigna membresía', 200, 'PUT', `/api/admin/users/${created.user?.id}/membership`, { membershipId: plan?._id }, at);

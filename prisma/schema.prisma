@@ -219,6 +219,8 @@ model Membership {
   couponLinks       CouponMembership[]
   couponRedemptions CouponRedemption[]
 
+  buttonText        String             @default("") @map("button_text")
+
   @@index([planType])
   @@map("memberships")
 }

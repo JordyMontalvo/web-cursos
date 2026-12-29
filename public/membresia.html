@@ -720,8 +720,11 @@
 
         .btn-plan {
             width: 100%;
-            padding: 0.95rem;
-            border-radius: 14px;
+            padding: 0.95rem 1.25rem;
+            border-radius: 9999px;
+            box-shadow: 0 4px 14px rgba(147, 51, 234, 0.4);
+            text-align: center;
+            overflow-wrap: anywhere;
             font-size: 1rem;
             font-weight: 700;
             cursor: pointer;
@@ -1318,6 +1321,7 @@
 
         .btn-confirm {
             background: linear-gradient(135deg, var(--purple), #5B21B6);
+            border-radius: 9999px !important;
             color: #fff;
         }
 
@@ -2208,6 +2212,8 @@
             // Sort by price
             const sorted = [...plans].sort((a, b) => a.price - b.price);
 
+            const escapeText = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
             const plansHtml = sorted.map((plan, i) => {
                 const isFeatured = plan.badge && (plan.badge.toLowerCase().includes('popular') || plan.badge.toLowerCase().includes('pro'));
                 const color = plan.color || '#7C3AED';
@@ -2239,8 +2245,8 @@
             </div>
             <div class="plan-divider"></div>
             <ul class="plan-features">${featuresHtml}</ul>
-            <button class="btn-plan ${btnClass}" onclick="selectPlan('${plan._id}','${plan.name}',${plan.price},${plan.durationDays})" style="background:linear-gradient(135deg,${btnBg},${btnBg}cc); color:#ffffff !important; border:none; box-shadow: 0 4px 15px ${btnBg}40;">
-                Elegir ${plan.name}
+            <button class="btn-plan ${btnClass}" onclick="selectPlan('${plan._id}','${plan.name}',${plan.price},${plan.durationDays})" style="background:linear-gradient(135deg,${btnBg},${btnBg}cc); color:#ffffff !important; border:none; ">
+                ${escapeText(plan.buttonText || `Elegir ${plan.name}`)}
             </button>
             <div class="plan-note">Sin contratos · Cancela fácilmente</div>
         </div>`;

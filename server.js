@@ -931,6 +931,7 @@ app.post('/api/admin/memberships', authMiddleware, adminMiddleware, async (req, 
                 badge: String(b.badge || ''),
                 color: String(b.color || '#7C3AED'),
                 buttonColor: String(b.buttonColor || '#7C3AED'),
+                buttonText: String(b.buttonText || '').trim().slice(0, 60),
                 icon: String(b.icon || '🚀'),
                 features: Array.isArray(b.features) ? b.features.map(String) : [],
                 sellerCommission: Number(b.sellerCommission || 0),
@@ -959,6 +960,7 @@ app.put('/api/admin/memberships/:id', authMiddleware, adminMiddleware, async (re
         if (b.badge !== undefined) data.badge = String(b.badge);
         if (b.color !== undefined) data.color = String(b.color);
         if (b.buttonColor !== undefined) data.buttonColor = String(b.buttonColor);
+        if (b.buttonText !== undefined) data.buttonText = String(b.buttonText || '').trim().slice(0, 60);
         if (b.icon !== undefined) data.icon = String(b.icon);
         if (Array.isArray(b.features)) data.features = b.features.map(String);
         if (b.sellerCommission !== undefined) data.sellerCommission = Number(b.sellerCommission);
