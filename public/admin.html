@@ -294,13 +294,6 @@
                                     </div>
                                 </div>
                             </div>
-                            <div>
-                                <label style="display:block;font-size:0.8rem;font-weight:600;color:rgba(255,255,255,0.75);margin-bottom:0.5rem;">Sección “Preguntas frecuentes”</label>
-                                <label style="display:flex;align-items:center;gap:0.6rem;color:rgba(255,255,255,0.85);font-size:0.9rem;font-weight:600;">
-                                    <input type="checkbox" id="membershipShowFaq" style="width:18px;height:18px;accent-color:#4FFFB0;">
-                                    Mostrar sección de Preguntas frecuentes en Membresía
-                                </label>
-                            </div>
                         </form>
                     </div>
 
@@ -928,6 +921,13 @@
 
                             <!-- FAQ SUBSECTION -->
                             <div id="landing-sub-faq" style="display:none;">
+                                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem;padding:1rem 1.25rem;margin-bottom:1.5rem;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:12px;">
+                                    <div>
+                                        <strong id="faqVisibilityStatus" style="color:#fff;">Cargando…</strong>
+                                        <p style="color:rgba(255,255,255,0.55);font-size:0.85rem;margin:0.25rem 0 0;">Ocultarla no borra las preguntas. El cambio se guarda al momento.</p>
+                                    </div>
+                                    <button type="button" id="faqVisibilityBtn" class="btn-primary" disabled>Ocultar sección</button>
+                                </div>
                                 <div class="form-grid">
                                     <div class="form-group">
                                         <label>Título de Sección FAQ</label>

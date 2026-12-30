@@ -2288,8 +2288,6 @@ async function loadSettings() {
             const durMEl = document.getElementById('membershipOfferDurationMinutes');
             if (durHEl) durHEl.value = (s.membershipOfferDurationHours != null ? String(s.membershipOfferDurationHours) : '0');
             if (durMEl) durMEl.value = (s.membershipOfferDurationMinutes != null ? String(s.membershipOfferDurationMinutes) : '0');
-            const showFaqEl = document.getElementById('membershipShowFaq');
-            if (showFaqEl) showFaqEl.checked = (s.membershipShowFaq !== false);
 
             // Logo section
             if (document.getElementById('configCompanyName')) {
@@ -2339,8 +2337,6 @@ async function saveSettings(e) {
     const durMEl = document.getElementById('membershipOfferDurationMinutes');
     const membershipOfferDurationHours = durHEl ? Number(durHEl.value) || 0 : 0;
     const membershipOfferDurationMinutes = durMEl ? Number(durMEl.value) || 0 : 0;
-    const showFaqEl = document.getElementById('membershipShowFaq');
-    const membershipShowFaq = showFaqEl ? Boolean(showFaqEl.checked) : true;
 
     btn.disabled = true;
     btn.innerHTML = 'Guardando...';
@@ -2355,7 +2351,6 @@ async function saveSettings(e) {
                 membershipOfferBannerText,
                 membershipOfferDurationHours,
                 membershipOfferDurationMinutes,
-                membershipShowFaq,
                 // compat: si existe en BD y quieres seguir usándolo, no lo tocamos desde este form
                 membershipOfferEndsAt: undefined
             })
@@ -3131,7 +3126,43 @@ function switchLandingSubTab(sub, btn) {
 }
 
 
+// Botón para mostrar u ocultar «Preguntas frecuentes» en la página de Membresía
+function renderFaqVisibility(visible) {
+    const btn = document.getElementById('faqVisibilityBtn');
+    document.getElementById('faqVisibilityStatus').textContent = visible
+        ? '👁️ La sección se está mostrando en Membresía'
+        : '🚫 La sección está oculta';
+    btn.textContent = visible ? 'Ocultar sección' : 'Mostrar sección';
+    btn.disabled = false;
+    btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+            const res = await fetch(apiUrl('/api/admin/settings'), {
+                method: 'PUT', headers: authHeaders(), body: JSON.stringify({ membershipShowFaq: !visible })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) throw new Error(data.message || 'No se pudo guardar');
+            renderFaqVisibility(!visible);
+            showToast(visible ? 'Preguntas frecuentes ocultas' : 'Preguntas frecuentes visibles');
+        } catch (error) {
+            showToast(error.message || 'No se pudo guardar', 'error');
+            btn.disabled = false;
+        }
+    };
+}
+
+async function loadFaqVisibility() {
+    try {
+        const data = await (await fetch(apiUrl('/api/settings'), { cache: 'no-store' })).json();
+        if (!data.success) throw new Error();
+        renderFaqVisibility(data.settings.membershipShowFaq !== false);
+    } catch {
+        document.getElementById('faqVisibilityStatus').textContent = 'No se pudo cargar. Recarga la página.';
+    }
+}
+
 async function loadLandingConfig() {
+    loadFaqVisibility();
     try {
         const res = await fetch(apiUrl('/api/landing-config'), { headers: authHeaders() });
         const data = await res.json();

@@ -2109,9 +2109,11 @@
                         `).join('');
                     }
 
-                    if (c.faqTitle) document.getElementById('faqTitle').textContent = c.faqTitle;
-                    if (c.faqSubtitle) document.getElementById('faqSubtitle').textContent = c.faqSubtitle;
-                    if (c.faqs && c.faqs.length) {
+                    // La sección puede estar oculta desde el panel (ya no está en la página)
+                    const hasFaq = Boolean(document.getElementById('faqSection'));
+                    if (hasFaq && c.faqTitle) document.getElementById('faqTitle').textContent = c.faqTitle;
+                    if (hasFaq && c.faqSubtitle) document.getElementById('faqSubtitle').textContent = c.faqSubtitle;
+                    if (hasFaq && c.faqs && c.faqs.length) {
                         document.getElementById('faqList').innerHTML = c.faqs.map(f => `
                             <div class="faq-item">
                                 <button class="faq-question" onclick="toggleFaq(this)">
