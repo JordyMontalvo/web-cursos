@@ -3126,27 +3126,29 @@ function switchLandingSubTab(sub, btn) {
 }
 
 
-// Botón para mostrar u ocultar «Preguntas frecuentes» en la página de Membresía
+// Deslizante para mostrar u ocultar «Preguntas frecuentes» en la página de Membresía
 function renderFaqVisibility(visible) {
-    const btn = document.getElementById('faqVisibilityBtn');
+    const toggle = document.getElementById('faqVisibilitySwitch');
     document.getElementById('faqVisibilityStatus').textContent = visible
         ? '👁️ La sección se está mostrando en Membresía'
         : '🚫 La sección está oculta';
-    btn.textContent = visible ? 'Ocultar sección' : 'Mostrar sección';
-    btn.disabled = false;
-    btn.onclick = async () => {
-        btn.disabled = true;
+    document.getElementById('faqSwitchText').textContent = visible ? 'Visible' : 'Oculta';
+    toggle.checked = visible;
+    toggle.disabled = false;
+    toggle.onchange = async () => {
+        const next = toggle.checked;
+        toggle.disabled = true;
         try {
             const res = await fetch(apiUrl('/api/admin/settings'), {
-                method: 'PUT', headers: authHeaders(), body: JSON.stringify({ membershipShowFaq: !visible })
+                method: 'PUT', headers: authHeaders(), body: JSON.stringify({ membershipShowFaq: next })
             });
             const data = await res.json();
             if (!res.ok || !data.success) throw new Error(data.message || 'No se pudo guardar');
-            renderFaqVisibility(!visible);
-            showToast(visible ? 'Preguntas frecuentes ocultas' : 'Preguntas frecuentes visibles');
+            renderFaqVisibility(next);
+            showToast(next ? 'Preguntas frecuentes visibles' : 'Preguntas frecuentes ocultas');
         } catch (error) {
             showToast(error.message || 'No se pudo guardar', 'error');
-            btn.disabled = false;
+            renderFaqVisibility(visible);
         }
     };
 }

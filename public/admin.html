@@ -31,6 +31,19 @@
             }
         })();
     </script>
+<style>
+        /* Deslizante para mostrar u ocultar Preguntas frecuentes */
+        .faq-switch { display:flex; align-items:center; gap:.75rem; cursor:pointer; user-select:none; }
+        .faq-switch input { position:absolute; opacity:0; width:1px; height:1px; }
+        .faq-switch-track { position:relative; width:60px; height:32px; border-radius:999px; background:#4B5563; transition:background .2s; }
+        .faq-switch-track::after { content:''; position:absolute; top:4px; left:4px; width:24px; height:24px; border-radius:50%; background:#fff; transition:transform .2s; }
+        .faq-switch input:checked + .faq-switch-track { background:#10B981; }
+        .faq-switch input:checked + .faq-switch-track::after { transform:translateX(28px); }
+        .faq-switch input:focus-visible + .faq-switch-track { outline:2px solid #fff; outline-offset:2px; }
+        .faq-switch input:disabled ~ span { opacity:.5; cursor:default; }
+        .faq-switch-text { min-width:4.5rem; font-weight:800; color:#9CA3AF; }
+        .faq-switch input:checked ~ .faq-switch-text { color:#4FFFB0; }
+    </style>
 </head>
 
 <body>
@@ -926,7 +939,11 @@
                                         <strong id="faqVisibilityStatus" style="color:#fff;">Cargando…</strong>
                                         <p style="color:rgba(255,255,255,0.55);font-size:0.85rem;margin:0.25rem 0 0;">Ocultarla no borra las preguntas. El cambio se guarda al momento.</p>
                                     </div>
-                                    <button type="button" id="faqVisibilityBtn" class="btn-primary" disabled>Ocultar sección</button>
+                                    <label class="faq-switch">
+                                        <input type="checkbox" role="switch" id="faqVisibilitySwitch" aria-label="Mostrar Preguntas frecuentes" disabled>
+                                        <span class="faq-switch-track"></span>
+                                        <span class="faq-switch-text" id="faqSwitchText">…</span>
+                                    </label>
                                 </div>
                                 <div class="form-grid">
                                     <div class="form-group">
