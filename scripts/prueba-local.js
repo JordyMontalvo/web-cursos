@@ -492,6 +492,19 @@ async function run() {
         await expect('cerrar sesión en todos', 200, 'DELETE', '/api/auth/sessions', null, extra);
         await expect('ya no queda ninguna', 401, 'GET', '/api/auth/sessions', null, screens[3]);
     }
+
+    console.log('\nSello de pago');
+    {
+        const destino = async () => (await fetch(BASE + '/api/public/payment-seal', { redirect: 'manual' })).headers.get('location');
+        check('sin configurar usa el sello incluido', await destino() === '/img/sello-pago.png');
+        const save = (content) => expect('guardar sello', 200, 'PUT', '/api/admin/legal/membresia_sello', { content }, at);
+        await save('https://example.com/sello.png');
+        check('un enlace https se respeta', await destino() === 'https://example.com/sello.png');
+        await save('../secreto.env');
+        check('una ruta que no es imagen se ignora', await destino() === '/img/sello-pago.png');
+        await expect('un cliente no puede cambiarlo', 403, 'PUT', '/api/admin/legal/membresia_sello', { content: 'x.png' }, ct);
+        await save('');
+    }
     await require('../lib/prisma').prisma.$disconnect();
 
     console.log('\nPermisos: estas acciones deben rechazarse');

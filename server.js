@@ -914,6 +914,21 @@ const sendLegal = (fn) => async (req, res) => {
         res.status(500).json({ success: false, message: 'Error', error: error.message });
     }
 };
+// Sello de pago de la página de Membresía. Solo entrega la imagen que guardó el administrador.
+app.get('/api/public/payment-seal', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+        const value = String((await getLegalDocument('membresia_sello')).body.document?.content || '').trim();
+        if (/^https:\/\/\S+$/i.test(value)) return res.redirect(value);
+        if (/^[\w\-./ ]+\.(png|jpe?g|webp)$/i.test(value) && !value.includes('..') && isR2Configured()) {
+            return res.redirect((await getPresignedReadUrl(value.replace(/^\/+/, ''))).url);
+        }
+    } catch (error) {
+        logger.error('payment_seal_error', { message: error.message });
+    }
+    res.redirect('/img/sello-pago.png');
+});
+
 app.get('/api/legal/:key', sendLegal((req) => getLegalDocument(req.params.key)));
 app.get('/api/admin/legal', authMiddleware, adminMiddleware, sendLegal(() => listLegalDocuments()));
 app.put('/api/admin/legal/:key', authMiddleware, adminMiddleware, sendLegal((req) => saveLegalDocument(req.params.key, req.body && req.body.content)));

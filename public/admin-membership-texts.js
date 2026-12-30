@@ -5,7 +5,8 @@
     const button = form.querySelector('button');
     const fields = [
         { key: 'membresia_titulo', input: document.getElementById('membershipTitleInput') },
-        { key: 'membresia_subtitulo', input: document.getElementById('membershipSubtitleInput') }
+        { key: 'membresia_subtitulo', input: document.getElementById('membershipSubtitleInput') },
+        { key: 'membresia_sello', input: document.getElementById('membershipSealInput') }
     ];
     const changed = f => !f.input.disabled && f.input.value.trim() !== f.saved;
     const refresh = () => { button.disabled = !fields.some(changed); };
