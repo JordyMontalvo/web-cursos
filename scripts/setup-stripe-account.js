@@ -57,7 +57,7 @@ async function main() {
     if (!secretKey) {
         throw new Error('STRIPE_SECRET_KEY no está configurado en .env');
     }
-    const mode = secretKey.startsWith('sk_live_') ? 'live' : 'test';
+    const mode = (secretKey.startsWith('sk_live_') || secretKey.startsWith('rk_live_')) ? 'live' : 'test';
     const appUrl = (process.env.APP_URL || 'https://series.iatibet.com').replace(/\/+$/, '');
     const webhookUrl = `${appUrl}/api/stripe/webhook`;
 
